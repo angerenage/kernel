@@ -165,7 +165,23 @@ static void kernel_selftest_address_space_large_leaf_split(struct kernel_selftes
 	KERNEL_SELFTEST_ASSERT_GOTO(ctx, translation.physical_address == new_physical + paging->minimum_leaf_size, cleanup);
 	KERNEL_SELFTEST_ASSERT_GOTO(ctx, translation.flags == HAL_PAGE_READ, cleanup);
 	KERNEL_SELFTEST_ASSERT_GOTO(ctx, translation.memory_type == MEMORY_TYPE_NORMAL, cleanup);
-	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_unmap(space, virtual, large_size), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx,
+			!hal_paging_protect(space,
+					virtual + paging->minimum_leaf_size,
+					2u * paging->minimum_leaf_size,
+					HAL_PAGE_READ | HAL_PAGE_WRITE),
+			cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(
+			ctx, hal_paging_query(space, virtual + paging->minimum_leaf_size, &translation), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, translation.flags == HAL_PAGE_READ, cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, !hal_paging_unmap(space, virtual, large_size), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_unmap(space, virtual, 2u * paging->minimum_leaf_size), cleanup);
+	if (large_size > 3u * paging->minimum_leaf_size) {
+		KERNEL_SELFTEST_ASSERT_GOTO(ctx,
+				hal_paging_unmap(
+						space, virtual + 3u * paging->minimum_leaf_size, large_size - 3u * paging->minimum_leaf_size),
+				cleanup);
+	}
 	mapped = false;
 	KERNEL_SELFTEST_ASSERT_GOTO(ctx, pmm_free_size() == free_after_create, cleanup);
 	KERNEL_SELFTEST_ASSERT_GOTO(ctx,
@@ -199,6 +215,54 @@ static void kernel_selftest_address_space_large_leaf_split(struct kernel_selftes
 cleanup:
 	if (active) (void)hal_paging_activate(hal_paging_kernel_space());
 	if (mapped) (void)hal_paging_unmap(space, virtual, large_size);
+	if (space != NULL) hal_paging_space_destroy(space);
+	if (allocation.size != 0u) (void)pmm_free(allocation);
+}
+
+static void kernel_selftest_address_space_process_space_rejects_kernel_mutation(struct kernel_selftest_context* ctx) {
+	const struct hal_paging_info* paging = hal_paging_info();
+	struct hal_paging_space* space = NULL;
+	struct pmm_extent allocation = {0};
+	struct hal_paging_translation before;
+	struct hal_paging_translation after;
+	uintptr_t virtual;
+
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, paging != NULL && paging->minimum_leaf_size != 0u, cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(
+			ctx, pmm_alloc(&(const struct pmm_alloc_request){.size = paging->minimum_leaf_size}, &allocation), cleanup);
+	virtual = allocation.address + mm_info.direct_map_offset;
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_space_create(&space), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_query(hal_paging_kernel_space(), virtual, &before), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_query(space, virtual, &after), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, before.physical_address == after.physical_address, cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(
+			ctx, !hal_paging_protect(space, virtual, paging->minimum_leaf_size, HAL_PAGE_READ), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, !hal_paging_unmap(space, virtual, paging->minimum_leaf_size), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx,
+			!hal_paging_remap(space,
+					&(const struct hal_paging_remap_request){
+						.virtual_address = virtual,
+						.physical_address = allocation.address,
+						.size = paging->minimum_leaf_size,
+					}),
+			cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx,
+			!hal_paging_map(space,
+					&(const struct hal_paging_map_request){
+						.virtual_address = virtual,
+						.physical_address = allocation.address,
+						.size = paging->minimum_leaf_size,
+						.flags = HAL_PAGE_READ,
+						.memory_type = MEMORY_TYPE_NORMAL,
+					}),
+			cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_query(hal_paging_kernel_space(), virtual, &after), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx,
+			before.physical_address == after.physical_address && before.flags == after.flags &&
+					before.memory_type == after.memory_type,
+			cleanup);
+
+cleanup:
 	if (space != NULL) hal_paging_space_destroy(space);
 	if (allocation.size != 0u) (void)pmm_free(allocation);
 }
@@ -246,6 +310,8 @@ cleanup:
 static const struct kernel_selftest_case kernel_address_space_selftests[] = {
 	{.name = "demand_maps_and_releases", .run = kernel_selftest_address_space_demand_maps_and_releases},
 	{.name = "large_leaf_split", .run = kernel_selftest_address_space_large_leaf_split},
+	{.name = "process_space_rejects_kernel_mutation",
+		.run = kernel_selftest_address_space_process_space_rejects_kernel_mutation},
 	{.name = "fault_in_covers_requested_range", .run = kernel_selftest_address_space_fault_in_covers_requested_range},
 };
 

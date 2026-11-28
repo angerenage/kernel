@@ -579,6 +579,20 @@ static bool riscv_range_args(struct hal_paging_space* space, uintptr_t virt, siz
 			(size & (paging_info.minimum_leaf_size - 1u)) != 0u ||
 			!paging_virtual_range_end(virt, size, address_bits, out_end))
 		return false;
+	if (space != &kernel_space && ((uint64_t)virt & (1ull << (address_bits - 1u))) != 0u) return false;
+	return true;
+}
+
+static bool riscv_range_present(const struct hal_paging_space* space, uintptr_t start, uintptr_t end) {
+	while (start < end) {
+		uint64_t entry;
+		unsigned shift;
+		if (!riscv_query_entry(space, start, &entry, &shift)) return false;
+		size_t leaf_size = (size_t)1u << shift;
+		uintptr_t next = (start & ~(uintptr_t)(leaf_size - 1u)) + leaf_size;
+		if (next <= start) return false;
+		start = next < end ? next : end;
+	}
 	return true;
 }
 
@@ -588,7 +602,8 @@ bool hal_paging_unmap(struct hal_paging_space* space, uintptr_t virt, size_t siz
 	struct irq_state state = spinlock_lock_irqsave(&paging_lock);
 	uint64_t* root = riscv_space_root_table(space);
 	struct paging_transaction transaction = {0};
-	bool ok = root != NULL && riscv_prepare_range(root, paging_levels - 1, virt, end, &transaction) &&
+	bool ok = root != NULL && riscv_range_present(space, virt, end) &&
+	          riscv_prepare_range(root, paging_levels - 1, virt, end, &transaction) &&
 	          riscv_change_range(root, paging_levels - 1, virt, end, false, 0u, &transaction);
 	riscv_tlb_shootdown(virt, size, transaction.hierarchy_changed);
 	if (ok) paging_transaction_commit(&transaction);
@@ -607,7 +622,8 @@ bool hal_paging_protect(struct hal_paging_space* space, uintptr_t virt, size_t s
 	struct irq_state state = spinlock_lock_irqsave(&paging_lock);
 	uint64_t* root = riscv_space_root_table(space);
 	struct paging_transaction transaction = {0};
-	bool ok = root != NULL && riscv_prepare_range(root, paging_levels - 1, virt, end, &transaction) &&
+	bool ok = root != NULL && riscv_range_present(space, virt, end) &&
+	          riscv_prepare_range(root, paging_levels - 1, virt, end, &transaction) &&
 	          riscv_change_range(root, paging_levels - 1, virt, end, true, flags, &transaction);
 	riscv_tlb_shootdown(virt, size, transaction.hierarchy_changed);
 	if (ok) paging_transaction_commit(&transaction);
@@ -743,6 +759,7 @@ bool hal_paging_map(struct hal_paging_space* space, const struct hal_paging_map_
 			(request->physical_address & (paging_info.minimum_leaf_size - 1u)) != 0u ||
 			(request->size & (paging_info.minimum_leaf_size - 1u)) != 0u ||
 			!paging_virtual_range_end(request->virtual_address, request->size, address_bits, &end) ||
+			(space != &kernel_space && ((uint64_t)request->virtual_address & (1ull << (address_bits - 1u))) != 0u) ||
 			request->size > UINTPTR_MAX - request->physical_address ||
 			((request->physical_address + request->size - 1u) &
 					~((RISCV_PTE_PPN_MASK << (minimum_leaf_shift - 10u)) |

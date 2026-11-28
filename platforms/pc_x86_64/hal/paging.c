@@ -832,6 +832,20 @@ static bool x86_range_args(struct hal_paging_space* space, uintptr_t virt, size_
 			(size & (paging_info.minimum_leaf_size - 1u)) != 0u ||
 			!paging_virtual_range_end(virt, size, address_bits, out_end))
 		return false;
+	if (space != &kernel_space && ((uint64_t)virt & (1ull << (address_bits - 1u))) != 0u) return false;
+	return true;
+}
+
+static bool x86_range_present(const struct hal_paging_space* space, uintptr_t start, uintptr_t end) {
+	while (start < end) {
+		uint64_t entry;
+		unsigned shift;
+		if (!x86_query_entry(space, start, &entry, &shift)) return false;
+		size_t leaf_size = (size_t)1u << shift;
+		uintptr_t next = (start & ~(uintptr_t)(leaf_size - 1u)) + leaf_size;
+		if (next <= start) return false;
+		start = next < end ? next : end;
+	}
 	return true;
 }
 
@@ -845,7 +859,8 @@ bool hal_paging_unmap(struct hal_paging_space* space, uintptr_t virt, size_t siz
 			KERNEL_TRACE_RECORD_BEGIN,
 			kernel_trace_thread_id(sched_current_thread()),
 			KERNEL_TRACE_VM_PAGING_PREPARE);
-	bool ok = root != NULL && x86_prepare_range(root, x86_paging_levels() - 1, virt, end, &transaction);
+	bool ok = root != NULL && x86_range_present(space, virt, end) &&
+	          x86_prepare_range(root, x86_paging_levels() - 1, virt, end, &transaction);
 	kernel_trace_emit(KERNEL_TRACE_EVENT_VM_PHASE,
 			KERNEL_TRACE_RECORD_END,
 			kernel_trace_thread_id(sched_current_thread()),
@@ -894,7 +909,8 @@ bool hal_paging_protect(struct hal_paging_space* space, uintptr_t virt, size_t s
 	struct irq_state state = spinlock_lock_irqsave(&paging_lock);
 	uint64_t* root = x86_space_root_table(space);
 	struct paging_transaction transaction = {0};
-	bool ok = root != NULL && x86_prepare_range(root, x86_paging_levels() - 1, virt, end, &transaction) &&
+	bool ok = root != NULL && x86_range_present(space, virt, end) &&
+	          x86_prepare_range(root, x86_paging_levels() - 1, virt, end, &transaction) &&
 	          x86_change_range(root, x86_paging_levels() - 1, virt, end, true, flags, &transaction);
 	x86_tlb_shootdown_range(space, virt, size);
 	if (ok) paging_transaction_commit(&transaction);
@@ -1035,6 +1051,7 @@ bool hal_paging_map(struct hal_paging_space* space, const struct hal_paging_map_
 			(request->physical_address & (paging_info.minimum_leaf_size - 1u)) != 0u ||
 			(request->size & (paging_info.minimum_leaf_size - 1u)) != 0u ||
 			!paging_virtual_range_end(request->virtual_address, request->size, address_bits, &end) ||
+			(space != &kernel_space && ((uint64_t)request->virtual_address & (1ull << (address_bits - 1u))) != 0u) ||
 			request->size > UINTPTR_MAX - request->physical_address ||
 			((request->physical_address + request->size - 1u) &
 					~(pte_address_mask | ((uint64_t)paging_info.minimum_leaf_size - 1u))) != 0u)

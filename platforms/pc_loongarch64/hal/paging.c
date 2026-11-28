@@ -614,6 +614,20 @@ static bool loongarch_range_args(struct hal_paging_space* space, uintptr_t virt,
 			(size & (paging_info.minimum_leaf_size - 1u)) != 0u ||
 			!paging_virtual_range_end(virt, size, valen_bits, out_end))
 		return false;
+	if (space != &kernel_space && loongarch_upper_half(virt)) return false;
+	return true;
+}
+
+static bool loongarch_range_present(const struct hal_paging_space* space, uintptr_t start, uintptr_t end) {
+	while (start < end) {
+		uint64_t entry;
+		unsigned shift;
+		if (!loongarch_query_entry(space, start, &entry, &shift)) return false;
+		size_t leaf_size = (size_t)1u << shift;
+		uintptr_t next = (start & ~(uintptr_t)(leaf_size - 1u)) + leaf_size;
+		if (next <= start) return false;
+		start = next < end ? next : end;
+	}
 	return true;
 }
 
@@ -624,7 +638,8 @@ bool hal_paging_unmap(struct hal_paging_space* space, uintptr_t virt, size_t siz
 	uintptr_t root_phys = (uintptr_t)loongarch_space_root_phys(space, virt);
 	uint64_t* root = root_phys == 0u ? NULL : (uint64_t*)hhdm_phys_to_virt(root_phys);
 	struct paging_transaction transaction = {0};
-	bool ok = root != NULL && loongarch_prepare_range(root, 3u, virt, end, &transaction) &&
+	bool ok = root != NULL && loongarch_range_present(space, virt, end) &&
+	          loongarch_prepare_range(root, 3u, virt, end, &transaction) &&
 	          loongarch_change_range(root, 3u, virt, end, false, 0u, &transaction);
 	loongarch_tlb_shootdown();
 	if (ok) paging_transaction_commit(&transaction);
@@ -644,7 +659,8 @@ bool hal_paging_protect(struct hal_paging_space* space, uintptr_t virt, size_t s
 	uintptr_t root_phys = (uintptr_t)loongarch_space_root_phys(space, virt);
 	uint64_t* root = root_phys == 0u ? NULL : (uint64_t*)hhdm_phys_to_virt(root_phys);
 	struct paging_transaction transaction = {0};
-	bool ok = root != NULL && loongarch_prepare_range(root, 3u, virt, end, &transaction) &&
+	bool ok = root != NULL && loongarch_range_present(space, virt, end) &&
+	          loongarch_prepare_range(root, 3u, virt, end, &transaction) &&
 	          loongarch_change_range(root, 3u, virt, end, true, flags, &transaction);
 	loongarch_tlb_shootdown();
 	if (ok) paging_transaction_commit(&transaction);
@@ -778,6 +794,7 @@ bool hal_paging_map(struct hal_paging_space* space, const struct hal_paging_map_
 			(request->physical_address & (paging_info.minimum_leaf_size - 1u)) != 0u ||
 			(request->size & (paging_info.minimum_leaf_size - 1u)) != 0u ||
 			!paging_virtual_range_end(request->virtual_address, request->size, valen_bits, &end) ||
+			(space != &kernel_space && loongarch_upper_half(request->virtual_address)) ||
 			request->size > UINTPTR_MAX - request->physical_address ||
 			((request->physical_address + request->size - 1u) &
 					~(phys_mask | ((uint64_t)paging_info.minimum_leaf_size - 1u))) != 0u)

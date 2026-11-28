@@ -662,6 +662,20 @@ static bool aarch64_range_args(struct hal_paging_space* space, uintptr_t virt, s
 			!paging_split_virtual_range_end(
 					virt, size, (unsigned)out_params->va_bits, aarch64_is_upper_region(virt), out_end))
 		return false;
+	if (space != &kernel_space && aarch64_is_upper_region(virt)) return false;
+	return true;
+}
+
+static bool aarch64_range_present(const struct hal_paging_space* space, uintptr_t start, uintptr_t end) {
+	while (start < end) {
+		uint64_t entry;
+		unsigned shift;
+		if (!aarch64_query_entry_in(space, start, &entry, &shift)) return false;
+		size_t leaf_size = (size_t)1u << shift;
+		uintptr_t next = (start & ~(uintptr_t)(leaf_size - 1u)) + leaf_size;
+		if (next <= start) return false;
+		start = next < end ? next : end;
+	}
 	return true;
 }
 
@@ -672,7 +686,8 @@ bool hal_paging_unmap(struct hal_paging_space* space, uintptr_t virt, size_t siz
 	struct irq_state state = spinlock_lock_irqsave(&paging_lock);
 	uint64_t* root = (uint64_t*)hhdm_phys_to_virt((uintptr_t)params.root_phys);
 	struct paging_transaction transaction = {0};
-	bool ok = aarch64_prepare_range(root, params.levels - 1u, virt, end, &transaction) &&
+	bool ok = aarch64_range_present(space, virt, end) &&
+	          aarch64_prepare_range(root, params.levels - 1u, virt, end, &transaction) &&
 	          aarch64_change_range(root, params.levels - 1u, virt, end, false, 0u, &transaction);
 	if (ok) {
 		aarch64_tlb_flush_all();
@@ -694,7 +709,8 @@ bool hal_paging_protect(struct hal_paging_space* space, uintptr_t virt, size_t s
 	struct irq_state state = spinlock_lock_irqsave(&paging_lock);
 	uint64_t* root = (uint64_t*)hhdm_phys_to_virt((uintptr_t)params.root_phys);
 	struct paging_transaction transaction = {0};
-	bool ok = aarch64_prepare_range(root, params.levels - 1u, virt, end, &transaction) &&
+	bool ok = aarch64_range_present(space, virt, end) &&
+	          aarch64_prepare_range(root, params.levels - 1u, virt, end, &transaction) &&
 	          aarch64_change_range(root, params.levels - 1u, virt, end, true, flags, &transaction);
 	aarch64_tlb_shootdown_range(virt, size);
 	if (ok) paging_transaction_commit(&transaction);
@@ -845,7 +861,8 @@ bool hal_paging_map(struct hal_paging_space* space, const struct hal_paging_map_
 					request->size,
 					(unsigned)params.va_bits,
 					aarch64_is_upper_region(request->virtual_address),
-					&end))
+					&end) ||
+			(space != &kernel_space && aarch64_is_upper_region(request->virtual_address)))
 		return false;
 	struct irq_state state = spinlock_lock_irqsave(&paging_lock);
 	struct paging_transaction transaction = {0};
