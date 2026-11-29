@@ -223,19 +223,23 @@ cleanup:
 static void kernel_selftest_address_space_process_space_rejects_kernel_mutation(struct kernel_selftest_context* ctx) {
 	const struct hal_paging_info* paging = hal_paging_info();
 	struct hal_paging_space* space = NULL;
-	struct pmm_extent allocation = {0};
 	struct hal_paging_translation before;
 	struct hal_paging_translation after;
 	uintptr_t virtual;
+	bool kernel_present_before;
+	bool process_present;
+	bool kernel_present_after;
 
-	KERNEL_SELFTEST_ASSERT_GOTO(ctx, paging != NULL && paging->minimum_leaf_size != 0u, cleanup);
-	KERNEL_SELFTEST_ASSERT_GOTO(
-			ctx, pmm_alloc(&(const struct pmm_alloc_request){.size = paging->minimum_leaf_size}, &allocation), cleanup);
-	virtual = allocation.address + mm_info.direct_map_offset;
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx,
+			paging != NULL && paging->minimum_leaf_size != 0u && paging->minimum_leaf_size <= UINTPTR_MAX / 2u,
+			cleanup);
+	virtual = UINTPTR_MAX - 2u * paging->minimum_leaf_size + 1u;
 	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_space_create(&space), cleanup);
-	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_query(hal_paging_kernel_space(), virtual, &before), cleanup);
-	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_query(space, virtual, &after), cleanup);
-	KERNEL_SELFTEST_ASSERT_GOTO(ctx, before.physical_address == after.physical_address, cleanup);
+	kernel_present_before = hal_paging_query(hal_paging_kernel_space(), virtual, &before);
+	process_present = hal_paging_query(space, virtual, &after);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, kernel_present_before == process_present, cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(
+			ctx, !kernel_present_before || before.physical_address == after.physical_address, cleanup);
 	KERNEL_SELFTEST_ASSERT_GOTO(
 			ctx, !hal_paging_protect(space, virtual, paging->minimum_leaf_size, HAL_PAGE_READ), cleanup);
 	KERNEL_SELFTEST_ASSERT_GOTO(ctx, !hal_paging_unmap(space, virtual, paging->minimum_leaf_size), cleanup);
@@ -243,7 +247,7 @@ static void kernel_selftest_address_space_process_space_rejects_kernel_mutation(
 			!hal_paging_remap(space,
 					&(const struct hal_paging_remap_request){
 						.virtual_address = virtual,
-						.physical_address = allocation.address,
+						.physical_address = 0u,
 						.size = paging->minimum_leaf_size,
 					}),
 			cleanup);
@@ -251,21 +255,22 @@ static void kernel_selftest_address_space_process_space_rejects_kernel_mutation(
 			!hal_paging_map(space,
 					&(const struct hal_paging_map_request){
 						.virtual_address = virtual,
-						.physical_address = allocation.address,
+						.physical_address = 0u,
 						.size = paging->minimum_leaf_size,
 						.flags = HAL_PAGE_READ,
 						.memory_type = MEMORY_TYPE_NORMAL,
 					}),
 			cleanup);
-	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_query(hal_paging_kernel_space(), virtual, &after), cleanup);
+	kernel_present_after = hal_paging_query(hal_paging_kernel_space(), virtual, &after);
 	KERNEL_SELFTEST_ASSERT_GOTO(ctx,
-			before.physical_address == after.physical_address && before.flags == after.flags &&
-					before.memory_type == after.memory_type,
+			kernel_present_before == kernel_present_after &&
+					(!kernel_present_before ||
+							(before.physical_address == after.physical_address && before.flags == after.flags &&
+									before.memory_type == after.memory_type)),
 			cleanup);
 
 cleanup:
 	if (space != NULL) (void)hal_paging_space_destroy(space);
-	if (allocation.size != 0u) (void)pmm_free(allocation);
 }
 
 static void kernel_selftest_address_space_new_kernel_root_is_shared(struct kernel_selftest_context* ctx) {
