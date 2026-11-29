@@ -605,6 +605,15 @@ test_suites = [
 		'suites': ['unit', 'platform'],
 	},
 	{
+		'name': 'paging_transaction',
+		'sources': files(
+			'platform/paging_transaction_test.c',
+			'../platforms/paging_transaction.c',
+		),
+		'link_with': core_test_lib,
+		'suites': ['unit', 'platform'],
+	},
+	{
 		'name': 'riscv64_paging_policy',
 		'sources': files('platform/riscv64/paging_policy_test.c'),
 		'link_with': base_test_lib,

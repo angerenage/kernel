@@ -15,6 +15,7 @@
 #include <core/spinlock.h>
 
 #include "../../paging_range.h"
+#include "../../paging_release.h"
 #include "../../paging_transaction.h"
 #include "interrupts/ipi.h"
 
@@ -302,7 +303,7 @@ static bool loongarch_walk_to_level(const struct hal_paging_space* space, uintpt
 			next_table = (uint64_t*)hhdm_phys_to_virt(next_phys);
 			memset(next_table, 0, paging_info.minimum_leaf_size);
 			if (!paging_transaction_record(transaction, &table[index], allocation)) {
-				(void)pmm_free((struct pmm_extent){.address = next_phys, .size = paging_info.minimum_leaf_size});
+				paging_release_extent((struct pmm_extent){.address = next_phys, .size = paging_info.minimum_leaf_size});
 				return false;
 			}
 			table[index] = loongarch_entry_from_phys(next_phys);
@@ -462,7 +463,7 @@ bool hal_paging_space_create(struct hal_paging_space** out_space) {
 					.size = paging_info.minimum_leaf_size, .alignment = paging_info.minimum_leaf_size
 				},
 				&root_allocation)) {
-		(void)pmm_free(storage_allocation);
+		paging_release_extent(storage_allocation);
 		spinlock_unlock_irqrestore(&paging_lock, state);
 		return false;
 	}
@@ -491,7 +492,7 @@ static void loongarch_free_page_table_children(uint64_t* table, unsigned level) 
 		uintptr_t child_phys = loongarch_entry_to_phys(entry);
 		uint64_t* child = (uint64_t*)hhdm_phys_to_virt(child_phys);
 		loongarch_free_page_table_children(child, level - 1u);
-		(void)pmm_free((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
+		paging_release_extent((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
 	}
 }
 
@@ -510,11 +511,11 @@ bool hal_paging_space_destroy(struct hal_paging_space* space) {
 	}
 	root = (uint64_t*)hhdm_phys_to_virt(root_phys);
 	loongarch_free_page_table_children(root, 3u);
-	(void)pmm_free((struct pmm_extent){.address = root_phys, .size = paging_info.minimum_leaf_size});
+	paging_release_extent((struct pmm_extent){.address = root_phys, .size = paging_info.minimum_leaf_size});
 	uintptr_t storage_phys = space->storage_phys;
 	*space = (struct hal_paging_space){0};
 	if (storage_phys != 0u)
-		(void)pmm_free((struct pmm_extent){.address = storage_phys, .size = pmm_info()->allocation_granule});
+		paging_release_extent((struct pmm_extent){.address = storage_phys, .size = pmm_info()->allocation_granule});
 	spinlock_unlock_irqrestore(&paging_lock, state);
 	return true;
 }
@@ -565,7 +566,7 @@ static bool loongarch_split_leaf(uint64_t* slot, unsigned level, struct paging_t
 	for (size_t index = 0u; index < 512u; index++)
 		child[index] = loongarch_entry_from_phys(base + index * child_size) | flags;
 	if (!paging_transaction_record(transaction, slot, allocation)) {
-		(void)pmm_free((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
+		paging_release_extent((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
 		return false;
 	}
 	*slot = loongarch_entry_from_phys(child_phys);

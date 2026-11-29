@@ -14,6 +14,7 @@
 #include <core/spinlock.h>
 
 #include "../../paging_range.h"
+#include "../../paging_release.h"
 #include "../../paging_transaction.h"
 #include "paging_policy.h"
 
@@ -286,7 +287,7 @@ static bool riscv_walk_to_level(const struct hal_paging_space* space, uintptr_t 
 			next_table = (uint64_t*)hhdm_phys_to_virt(next_phys);
 			memset(next_table, 0, paging_info.minimum_leaf_size);
 			if (!paging_transaction_record(transaction, &table[index], allocation)) {
-				(void)pmm_free((struct pmm_extent){.address = next_phys, .size = paging_info.minimum_leaf_size});
+				paging_release_extent((struct pmm_extent){.address = next_phys, .size = paging_info.minimum_leaf_size});
 				return false;
 			}
 			table[index] = riscv_pte_from_phys(next_phys) | RISCV_PTE_V;
@@ -432,7 +433,7 @@ bool hal_paging_space_create(struct hal_paging_space** out_space) {
 					.size = paging_info.minimum_leaf_size, .alignment = paging_info.minimum_leaf_size
 				},
 				&root_allocation)) {
-		(void)pmm_free(storage_allocation);
+		paging_release_extent(storage_allocation);
 		spinlock_unlock_irqrestore(&paging_lock, state);
 		return false;
 	}
@@ -442,8 +443,8 @@ bool hal_paging_space_create(struct hal_paging_space** out_space) {
 	root = (uint64_t*)hhdm_phys_to_virt(root_phys);
 	kernel_root = riscv_space_root_table(&kernel_space);
 	if (kernel_root == NULL) {
-		(void)pmm_free(root_allocation);
-		(void)pmm_free(storage_allocation);
+		paging_release_extent(root_allocation);
+		paging_release_extent(storage_allocation);
 		spinlock_unlock_irqrestore(&paging_lock, state);
 		return false;
 	}
@@ -474,7 +475,7 @@ static void riscv_free_page_table_children(uint64_t* table, int level, size_t en
 		uintptr_t child_phys = riscv_pte_to_phys(entry);
 		uint64_t* child = (uint64_t*)hhdm_phys_to_virt(child_phys);
 		riscv_free_page_table_children(child, level - 1, 512u);
-		(void)pmm_free((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
+		paging_release_extent((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
 	}
 }
 
@@ -500,11 +501,11 @@ bool hal_paging_space_destroy(struct hal_paging_space* space) {
 	*link = space->next_process_space;
 	root = (uint64_t*)hhdm_phys_to_virt(root_phys);
 	riscv_free_page_table_children(root, paging_levels - 1, 256u);
-	(void)pmm_free((struct pmm_extent){.address = root_phys, .size = paging_info.minimum_leaf_size});
+	paging_release_extent((struct pmm_extent){.address = root_phys, .size = paging_info.minimum_leaf_size});
 	uintptr_t storage_phys = space->storage_phys;
 	*space = (struct hal_paging_space){0};
 	if (storage_phys != 0u)
-		(void)pmm_free((struct pmm_extent){.address = storage_phys, .size = pmm_info()->allocation_granule});
+		paging_release_extent((struct pmm_extent){.address = storage_phys, .size = pmm_info()->allocation_granule});
 	spinlock_unlock_irqrestore(&paging_lock, state);
 	return true;
 }
@@ -554,7 +555,7 @@ static bool riscv_split_leaf(uint64_t* slot, int level, struct paging_transactio
 	for (size_t index = 0u; index < 512u; index++)
 		child[index] = riscv_pte_from_phys(base + index * child_size) | flags;
 	if (!paging_transaction_record(transaction, slot, allocation)) {
-		(void)pmm_free((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
+		paging_release_extent((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
 		return false;
 	}
 	*slot = riscv_pte_from_phys(child_phys) | RISCV_PTE_V;

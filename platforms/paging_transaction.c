@@ -3,6 +3,8 @@
 #include <core/mm.h>
 #include <core/pmm.h>
 
+#include "paging_release.h"
+
 bool paging_transaction_empty(const struct paging_transaction* transaction) {
 	return transaction->inline_count == 0u && transaction->newest_page.size == 0u;
 }
@@ -60,7 +62,7 @@ static inline void paging_transaction_release_pages(struct paging_transaction* t
 	while (allocation.size != 0u) {
 		struct paging_transaction_page* page = paging_transaction_page_virt(allocation.address);
 		struct pmm_extent previous = page->previous;
-		(void)pmm_free(allocation);
+		paging_release_extent(allocation);
 		allocation = previous;
 	}
 	transaction->newest_page = (struct pmm_extent){0};
@@ -89,12 +91,13 @@ void paging_transaction_abort(struct paging_transaction* transaction) {
 	while (allocation.size != 0u) {
 		struct paging_transaction_page* page = paging_transaction_page_virt(allocation.address);
 		for (size_t i = page->count; i != 0u; i--)
-			if (page->records[i - 1u].rollback_free.size != 0u) (void)pmm_free(page->records[i - 1u].rollback_free);
+			if (page->records[i - 1u].rollback_free.size != 0u)
+				paging_release_extent(page->records[i - 1u].rollback_free);
 		allocation = page->previous;
 	}
 	for (size_t i = transaction->inline_count; i != 0u; i--)
 		if (transaction->inline_records[i - 1u].rollback_free.size != 0u)
-			(void)pmm_free(transaction->inline_records[i - 1u].rollback_free);
+			paging_release_extent(transaction->inline_records[i - 1u].rollback_free);
 	paging_transaction_release_pages(transaction);
 	transaction->inline_count = 0u;
 	transaction->hierarchy_changed = false;
@@ -105,12 +108,12 @@ void paging_transaction_commit(struct paging_transaction* transaction) {
 	while (allocation.size != 0u) {
 		struct paging_transaction_page* page = paging_transaction_page_virt(allocation.address);
 		for (size_t i = page->count; i != 0u; i--)
-			if (page->records[i - 1u].commit_free.size != 0u) (void)pmm_free(page->records[i - 1u].commit_free);
+			if (page->records[i - 1u].commit_free.size != 0u) paging_release_extent(page->records[i - 1u].commit_free);
 		allocation = page->previous;
 	}
 	for (size_t i = transaction->inline_count; i != 0u; i--)
 		if (transaction->inline_records[i - 1u].commit_free.size != 0u)
-			(void)pmm_free(transaction->inline_records[i - 1u].commit_free);
+			paging_release_extent(transaction->inline_records[i - 1u].commit_free);
 	paging_transaction_release_pages(transaction);
 	transaction->inline_count = 0u;
 	transaction->hierarchy_changed = false;

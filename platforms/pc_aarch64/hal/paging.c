@@ -12,6 +12,7 @@
 #include <core/spinlock.h>
 
 #include "../../paging_range.h"
+#include "../../paging_release.h"
 #include "../../paging_transaction.h"
 
 #define AARCH64_DESC_VALID (1ull << 0)
@@ -252,7 +253,7 @@ static bool aarch64_walk_to_level(const struct hal_paging_space* space, uintptr_
 			next_table = (uint64_t*)hhdm_phys_to_virt(next_phys);
 			memset(next_table, 0, paging_info.minimum_leaf_size);
 			if (!paging_transaction_record(transaction, &table[index], allocation)) {
-				(void)pmm_free((struct pmm_extent){.address = next_phys, .size = paging_info.minimum_leaf_size});
+				paging_release_extent((struct pmm_extent){.address = next_phys, .size = paging_info.minimum_leaf_size});
 				return false;
 			}
 			table[index] = ((uint64_t)next_phys & pte_address_mask) | AARCH64_DESC_VALID | AARCH64_DESC_TABLE;
@@ -504,7 +505,7 @@ bool hal_paging_space_create(struct hal_paging_space** out_space) {
 					.size = paging_info.minimum_leaf_size, .alignment = paging_info.minimum_leaf_size
 				},
 				&root_allocation)) {
-		(void)pmm_free(storage_allocation);
+		paging_release_extent(storage_allocation);
 		spinlock_unlock_irqrestore(&paging_lock, state);
 		return false;
 	}
@@ -535,7 +536,7 @@ static void aarch64_free_page_table_children(uint64_t* table, unsigned level) {
 		uintptr_t child_phys = (uintptr_t)(entry & pte_address_mask);
 		uint64_t* child = (uint64_t*)hhdm_phys_to_virt(child_phys);
 		aarch64_free_page_table_children(child, level - 1u);
-		(void)pmm_free((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
+		paging_release_extent((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
 	}
 }
 
@@ -557,11 +558,11 @@ bool hal_paging_space_destroy(struct hal_paging_space* space) {
 		root = (uint64_t*)hhdm_phys_to_virt(root_phys);
 		aarch64_free_page_table_children(root, params.levels - 1u);
 	}
-	(void)pmm_free((struct pmm_extent){.address = root_phys, .size = paging_info.minimum_leaf_size});
+	paging_release_extent((struct pmm_extent){.address = root_phys, .size = paging_info.minimum_leaf_size});
 	uintptr_t storage_phys = space->storage_phys;
 	*space = (struct hal_paging_space){0};
 	if (storage_phys != 0u)
-		(void)pmm_free((struct pmm_extent){.address = storage_phys, .size = pmm_info()->allocation_granule});
+		paging_release_extent((struct pmm_extent){.address = storage_phys, .size = pmm_info()->allocation_granule});
 	spinlock_unlock_irqrestore(&paging_lock, state);
 	return true;
 }
@@ -612,7 +613,7 @@ static bool aarch64_split_leaf(uint64_t* slot, unsigned level, struct paging_tra
 		if (level - 1u == 0u) child[index] |= AARCH64_DESC_TABLE;
 	}
 	if (!paging_transaction_record(transaction, slot, allocation)) {
-		(void)pmm_free((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
+		paging_release_extent((struct pmm_extent){.address = child_phys, .size = paging_info.minimum_leaf_size});
 		return false;
 	}
 	aarch64_replace_descriptor(slot, (child_phys & pte_address_mask) | AARCH64_DESC_VALID | AARCH64_DESC_TABLE);
