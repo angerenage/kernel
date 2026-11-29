@@ -5,6 +5,7 @@
 
 #include <base/math.h>
 #include <hal/paging.h>
+#include <core/cpu.h>
 #include <core/lock.h>
 #include <core/mm.h>
 #include <core/pmm.h>
@@ -47,12 +48,14 @@
 #define AARCH64_MAIR_DEVICE_NGNRNE 0x00u
 #define AARCH64_MAIR_DEVICE_GRE 0x0cu
 #define AARCH64_MAIR_NORMAL_NC 0x44u
+#define AARCH64_PAGING_MAX_CPUS 64u
 
 struct hal_paging_space {
 	uintptr_t lower_root_phys;
 	uintptr_t upper_root_phys;
 	uint64_t flags;
 	uintptr_t storage_phys;
+	uint64_t active_cpus;
 };
 
 static struct hal_paging_info paging_info;
@@ -65,6 +68,7 @@ static unsigned minimum_leaf_shift;
 static uint64_t pte_address_mask;
 static uint64_t normal_attrs_template;
 static struct hal_paging_space kernel_space;
+static struct hal_paging_space* aarch64_active_space[AARCH64_PAGING_MAX_CPUS];
 static struct spinlock paging_lock = SPINLOCK_INIT_CLASS(
 		"paging_lock", SPINLOCK_ORDER_PAGING, SPINLOCK_FLAG_IRQSAVE | SPINLOCK_FLAG_ALLOW_EXCEPTION);
 
@@ -429,11 +433,30 @@ bool hal_paging_init(void) {
 		.flags = 0u,
 	};
 	initialized = true;
+	struct cpu* current = cpu_current();
+	if (current == NULL || current->index >= AARCH64_PAGING_MAX_CPUS) {
+		initialized = false;
+		spinlock_unlock_irqrestore(&paging_lock, state);
+		return false;
+	}
+	kernel_space.active_cpus = 1ull << current->index;
+	aarch64_active_space[current->index] = &kernel_space;
 	spinlock_unlock_irqrestore(&paging_lock, state);
 	return true;
 }
 
 bool hal_paging_init_local(void) {
+	struct cpu* current;
+	struct irq_state state;
+	if (!initialized) return true;
+	current = cpu_current();
+	if (current == NULL || current->index >= AARCH64_PAGING_MAX_CPUS) return false;
+	state = spinlock_lock_irqsave(&paging_lock);
+	struct hal_paging_space* previous = aarch64_active_space[current->index];
+	if (previous != NULL) previous->active_cpus &= ~(1ull << current->index);
+	kernel_space.active_cpus |= 1ull << current->index;
+	aarch64_active_space[current->index] = &kernel_space;
+	spinlock_unlock_irqrestore(&paging_lock, state);
 	return true;
 }
 
@@ -516,16 +539,20 @@ static void aarch64_free_page_table_children(uint64_t* table, unsigned level) {
 	}
 }
 
-void hal_paging_space_destroy(struct hal_paging_space* space) {
+bool hal_paging_space_destroy(struct hal_paging_space* space) {
 	struct aarch64_walk_params params;
 	struct irq_state state;
 	uintptr_t root_phys;
 	uint64_t* root;
 
-	if (space == NULL || space->lower_root_phys == 0u) return;
+	if (space == NULL || space->lower_root_phys == 0u) return false;
 	root_phys = space->lower_root_phys & pte_address_mask;
-	if (root_phys == kernel_space.lower_root_phys) return;
+	if (root_phys == kernel_space.lower_root_phys) return false;
 	state = spinlock_lock_irqsave(&paging_lock);
+	if (space->active_cpus != 0u) {
+		spinlock_unlock_irqrestore(&paging_lock, state);
+		return false;
+	}
 	if (aarch64_walk_params_for_space(space, 0u, &params)) {
 		root = (uint64_t*)hhdm_phys_to_virt(root_phys);
 		aarch64_free_page_table_children(root, params.levels - 1u);
@@ -536,6 +563,7 @@ void hal_paging_space_destroy(struct hal_paging_space* space) {
 	if (storage_phys != 0u)
 		(void)pmm_free((struct pmm_extent){.address = storage_phys, .size = pmm_info()->allocation_granule});
 	spinlock_unlock_irqrestore(&paging_lock, state);
+	return true;
 }
 
 bool hal_paging_activate(const struct hal_paging_space* space) {
@@ -544,6 +572,15 @@ bool hal_paging_activate(const struct hal_paging_space* space) {
 	if (space == NULL || !initialized) return false;
 	if (space->lower_root_phys == 0u && space->upper_root_phys == 0u) return false;
 	state = spinlock_lock_irqsave(&paging_lock);
+	struct cpu* current = cpu_current();
+	if (current == NULL || current->index >= AARCH64_PAGING_MAX_CPUS) {
+		spinlock_unlock_irqrestore(&paging_lock, state);
+		return false;
+	}
+	struct hal_paging_space* previous = aarch64_active_space[current->index];
+	if (previous != NULL) previous->active_cpus &= ~(1ull << current->index);
+	((struct hal_paging_space*)space)->active_cpus |= 1ull << current->index;
+	aarch64_active_space[current->index] = (struct hal_paging_space*)space;
 	aarch64_write_ttbr0_el1(space->lower_root_phys & pte_address_mask);
 	aarch64_write_ttbr1_el1(space->upper_root_phys & pte_address_mask);
 	aarch64_tlb_flush_all();

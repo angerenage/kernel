@@ -142,6 +142,8 @@ Test(kernel_capability_memory, failed_last_authority_unmap_remains_owned_until_p
 				.access = MEMORY_ACCESS_READ | MEMORY_ACCESS_WRITE,
 			},
 			&mapping));
+	cr_assert(address_space_resolve_fault(
+			process_address_space(ctx.process), mapping_address(mapping), MEMORY_ACCESS_WRITE));
 	memory_release(memory);
 	cap_id_t mapping_cap = kernel_mapping_publish(ctx.process,
 			process_pid(ctx.process),

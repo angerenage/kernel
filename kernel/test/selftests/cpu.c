@@ -795,7 +795,7 @@ cleanup:
 	}
 destroy:
 	kernel_selftest_thread_destroy(&worker);
-	if (space != NULL) hal_paging_space_destroy(space);
+	if (space != NULL) (void)hal_paging_space_destroy(space);
 	if (allocation.size != 0u) (void)pmm_free(allocation);
 	kernel_selftest_clock_scope_end(&clock);
 }

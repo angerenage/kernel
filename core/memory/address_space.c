@@ -199,37 +199,46 @@ static size_t translation_granule(void) {
 }
 
 static bool paging_change_present(
-		struct hal_paging_space* space, uintptr_t address, size_t size, bool unmap, uint64_t flags) {
+		struct hal_paging_space* space, const struct mapping* mapping, bool unmap, uint64_t flags) {
 	size_t granule = translation_granule();
-	uintptr_t end;
 	bool changed = false;
 
-	if (space == NULL || granule == 0u || size == 0u || size > UINTPTR_MAX - address) return false;
-	end = address + size;
-	while (address < end) {
-		struct hal_paging_translation translation;
-		if (!hal_paging_query(space, address, &translation)) {
-			address += granule;
-			continue;
-		}
-		if (translation.leaf_size < granule || (translation.leaf_size & (translation.leaf_size - 1u)) != 0u) {
-			if (changed) hcf();
+	if (space == NULL || mapping == NULL || mapping->memory == NULL || granule == 0u) return false;
+	for (size_t offset = 0u; offset < mapping->size;) {
+		struct memory_span span;
+		if (!memory_query(mapping->memory, offset, mapping->size - offset, &span) || span.size == 0u ||
+				span.size > mapping->size - offset)
 			return false;
+		if (span.kind == MEMORY_SPAN_PRESENT) {
+			uintptr_t address = mapping->address + offset;
+			uintptr_t end = address + span.size;
+			while (address < end) {
+				struct hal_paging_translation translation;
+				if (!hal_paging_query(space, address, &translation)) {
+					address += granule;
+					continue;
+				}
+				if (translation.leaf_size < granule || (translation.leaf_size & (translation.leaf_size - 1u)) != 0u) {
+					if (changed) hcf();
+					return false;
+				}
+				uintptr_t next = (address & ~(uintptr_t)(translation.leaf_size - 1u)) + translation.leaf_size;
+				if (next <= address) {
+					if (changed) hcf();
+					return false;
+				}
+				if (next > end) next = end;
+				bool ok = unmap ? hal_paging_unmap(space, address, next - address)
+				                : hal_paging_protect(space, address, next - address, flags);
+				if (!ok) {
+					if (changed) hcf();
+					return false;
+				}
+				changed = true;
+				address = next;
+			}
 		}
-		uintptr_t next = (address & ~(uintptr_t)(translation.leaf_size - 1u)) + translation.leaf_size;
-		if (next <= address) {
-			if (changed) hcf();
-			return false;
-		}
-		if (next > end) next = end;
-		bool ok = unmap ? hal_paging_unmap(space, address, next - address)
-		                : hal_paging_protect(space, address, next - address, flags);
-		if (!ok) {
-			if (changed) hcf();
-			return false;
-		}
-		changed = true;
-		address = next;
+		offset += span.size;
 	}
 	return true;
 }
@@ -508,7 +517,7 @@ void address_space_destroy_process(struct address_space* space) {
 
 	if (kernel) {
 		for (struct mapping* mapping = mappings; mapping != NULL; mapping = mapping->next)
-			if (mapping->access != 0u && !paging_change_present(hal, mapping->address, mapping->size, true, 0u)) hcf();
+			if (mapping->access != 0u && !paging_change_present(hal, mapping, true, 0u)) hcf();
 	}
 
 	for (struct mapping* mapping = mappings; mapping != NULL; mapping = mapping->next) mapping->owner = NULL;
@@ -520,7 +529,7 @@ void address_space_destroy_process(struct address_space* space) {
 	space->mapping_count = 0u;
 	spinlock_unlock_irqrestore(&space->lock, state);
 
-	if (!kernel) hal_paging_space_destroy(hal);
+	if (!kernel && !hal_paging_space_destroy(hal)) hcf();
 
 	while (mappings != NULL) {
 		struct mapping* next = mappings->next;
@@ -571,7 +580,7 @@ bool address_space_create_process(struct address_space* space) {
 	struct hal_paging_space* hal;
 	if (!initialized || space == NULL || space == &kernel_space || !hal_paging_space_create(&hal)) return false;
 	if (!space_initialize(space, translation_granule(), MM_USER_ADDRESS_SPACE_SIZE, hal)) {
-		hal_paging_space_destroy(hal);
+		if (!hal_paging_space_destroy(hal)) hcf();
 		return false;
 	}
 	return true;
@@ -947,7 +956,7 @@ bool address_space_unmap(struct address_space* space, struct mapping* mapping) {
 				KERNEL_TRACE_RECORD_BEGIN,
 				kernel_trace_thread_id(sched_current_thread()),
 				KERNEL_TRACE_VM_ADDRESS_SPACE_HAL_UNMAP);
-		bool unmapped = paging_change_present(space->backend.process.hal, mapping->address, mapping->size, true, 0u);
+		bool unmapped = paging_change_present(space->backend.process.hal, mapping, true, 0u);
 		kernel_trace_emit(KERNEL_TRACE_EVENT_VM_PHASE,
 				KERNEL_TRACE_RECORD_END,
 				kernel_trace_thread_id(sched_current_thread()),
@@ -1049,11 +1058,9 @@ bool address_space_protect(struct address_space* space, struct mapping* mapping,
 						(void*)(span.physical_address + mm_info.direct_map_offset), span.size);
 		}
 	}
-	if (mapping->access != 0u && !paging_change_present(space->backend.process.hal,
-										 mapping->address,
-										 mapping->size,
-										 access == 0u,
-										 address_space_paging_flags(space, access)))
+	if (mapping->access != 0u &&
+			!paging_change_present(
+					space->backend.process.hal, mapping, access == 0u, address_space_paging_flags(space, access)))
 		goto fail;
 	__atomic_store_n(&mapping->access, access, __ATOMIC_RELEASE);
 	spinlock_unlock_irqrestore(&space->lock, state);

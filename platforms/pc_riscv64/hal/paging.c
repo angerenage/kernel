@@ -36,12 +36,15 @@
 
 #define RISCV_SBI_EID_RFENCE 0x52464e43ul
 #define RISCV_SBI_FID_REMOTE_SFENCE_VMA 1ul
+#define RISCV_PAGING_MAX_CPUS 64u
 
 struct hal_paging_space {
 	uintptr_t lower_root_phys;
 	uintptr_t upper_root_phys;
 	uint64_t flags;
 	uintptr_t storage_phys;
+	uint64_t active_cpus;
+	struct hal_paging_space* next_process_space;
 };
 
 static struct hal_paging_info paging_info;
@@ -57,6 +60,8 @@ static unsigned minimum_leaf_shift;
 static bool svpbmt_available;
 static uint64_t satp_prefix;
 static struct hal_paging_space kernel_space;
+static struct hal_paging_space* riscv_active_space[RISCV_PAGING_MAX_CPUS];
+static struct hal_paging_space* riscv_process_spaces;
 static struct spinlock paging_lock = SPINLOCK_INIT_CLASS(
 		"paging_lock", SPINLOCK_ORDER_PAGING, SPINLOCK_FLAG_IRQSAVE | SPINLOCK_FLAG_ALLOW_EXCEPTION);
 
@@ -241,6 +246,20 @@ static inline uint64_t* riscv_space_root_table(const struct hal_paging_space* sp
 	return (uint64_t*)hhdm_phys_to_virt(space->lower_root_phys);
 }
 
+static void riscv_sync_kernel_root_range(uintptr_t start, uintptr_t end) {
+	unsigned root_shift = minimum_leaf_shift + 9u * (unsigned)(paging_levels - 1);
+	if (((uint64_t)start & (1ull << (root_shift + 8u))) == 0u) return;
+	uint64_t* kernel_root = riscv_space_root_table(&kernel_space);
+	if (kernel_root == NULL) hcf();
+	size_t first = (start >> root_shift) & 0x1ffu;
+	size_t last = ((end - 1u) >> root_shift) & 0x1ffu;
+	for (struct hal_paging_space* space = riscv_process_spaces; space != NULL; space = space->next_process_space) {
+		uint64_t* root = riscv_space_root_table(space);
+		if (root == NULL) hcf();
+		for (size_t index = first; index <= last; index++) root[index] = kernel_root[index];
+	}
+}
+
 static bool riscv_walk_to_level(const struct hal_paging_space* space, uintptr_t virt, int target_level,
 		struct paging_transaction* transaction, uint64_t** out_slot) {
 	uint64_t* table = riscv_space_root_table(space);
@@ -325,11 +344,28 @@ bool hal_paging_init(void) {
 		.flags = satp_prefix,
 	};
 	initialized = riscv_root_table() != NULL;
+	struct cpu* current = cpu_current();
+	if (initialized && (current == NULL || current->index >= RISCV_PAGING_MAX_CPUS)) initialized = false;
+	if (initialized) {
+		kernel_space.active_cpus = 1ull << current->index;
+		riscv_active_space[current->index] = &kernel_space;
+	}
 	spinlock_unlock_irqrestore(&paging_lock, state);
 	return initialized;
 }
 
 bool hal_paging_init_local(void) {
+	struct cpu* current;
+	struct irq_state state;
+	if (!initialized) return true;
+	current = cpu_current();
+	if (current == NULL || current->index >= RISCV_PAGING_MAX_CPUS) return false;
+	state = spinlock_lock_irqsave(&paging_lock);
+	struct hal_paging_space* previous = riscv_active_space[current->index];
+	if (previous != NULL) previous->active_cpus &= ~(1ull << current->index);
+	kernel_space.active_cpus |= 1ull << current->index;
+	riscv_active_space[current->index] = &kernel_space;
+	spinlock_unlock_irqrestore(&paging_lock, state);
 	return true;
 }
 
@@ -421,7 +457,9 @@ bool hal_paging_space_create(struct hal_paging_space** out_space) {
 		.upper_root_phys = 0u,
 		.flags = satp_prefix,
 		.storage_phys = storage_phys,
+		.next_process_space = riscv_process_spaces,
 	};
+	riscv_process_spaces = space;
 	*out_space = space;
 	spinlock_unlock_irqrestore(&paging_lock, state);
 	return true;
@@ -440,15 +478,26 @@ static void riscv_free_page_table_children(uint64_t* table, int level, size_t en
 	}
 }
 
-void hal_paging_space_destroy(struct hal_paging_space* space) {
+bool hal_paging_space_destroy(struct hal_paging_space* space) {
 	struct irq_state state;
 	uintptr_t root_phys;
 	uint64_t* root;
 
-	if (space == NULL || space->lower_root_phys == 0u) return;
+	if (space == NULL || space->lower_root_phys == 0u) return false;
 	root_phys = space->lower_root_phys;
-	if (root_phys == kernel_space.lower_root_phys) return;
+	if (root_phys == kernel_space.lower_root_phys) return false;
 	state = spinlock_lock_irqsave(&paging_lock);
+	if (space->active_cpus != 0u) {
+		spinlock_unlock_irqrestore(&paging_lock, state);
+		return false;
+	}
+	struct hal_paging_space** link = &riscv_process_spaces;
+	while (*link != NULL && *link != space) link = &(*link)->next_process_space;
+	if (*link != space) {
+		spinlock_unlock_irqrestore(&paging_lock, state);
+		return false;
+	}
+	*link = space->next_process_space;
 	root = (uint64_t*)hhdm_phys_to_virt(root_phys);
 	riscv_free_page_table_children(root, paging_levels - 1, 256u);
 	(void)pmm_free((struct pmm_extent){.address = root_phys, .size = paging_info.minimum_leaf_size});
@@ -457,6 +506,7 @@ void hal_paging_space_destroy(struct hal_paging_space* space) {
 	if (storage_phys != 0u)
 		(void)pmm_free((struct pmm_extent){.address = storage_phys, .size = pmm_info()->allocation_granule});
 	spinlock_unlock_irqrestore(&paging_lock, state);
+	return true;
 }
 
 bool hal_paging_activate(const struct hal_paging_space* space) {
@@ -464,6 +514,15 @@ bool hal_paging_activate(const struct hal_paging_space* space) {
 
 	if (space == NULL || space->lower_root_phys == 0u || !initialized) return false;
 	state = spinlock_lock_irqsave(&paging_lock);
+	struct cpu* current = cpu_current();
+	if (current == NULL || current->index >= RISCV_PAGING_MAX_CPUS) {
+		spinlock_unlock_irqrestore(&paging_lock, state);
+		return false;
+	}
+	struct hal_paging_space* previous = riscv_active_space[current->index];
+	if (previous != NULL) previous->active_cpus &= ~(1ull << current->index);
+	((struct hal_paging_space*)space)->active_cpus |= 1ull << current->index;
+	riscv_active_space[current->index] = (struct hal_paging_space*)space;
 	riscv_write_satp(satp_prefix | ((uint64_t)space->lower_root_phys >> minimum_leaf_shift));
 	spinlock_unlock_irqrestore(&paging_lock, state);
 	return true;
@@ -605,10 +664,12 @@ bool hal_paging_unmap(struct hal_paging_space* space, uintptr_t virt, size_t siz
 	bool ok = root != NULL && riscv_range_present(space, virt, end) &&
 	          riscv_prepare_range(root, paging_levels - 1, virt, end, &transaction) &&
 	          riscv_change_range(root, paging_levels - 1, virt, end, false, 0u, &transaction);
+	if (space == &kernel_space) riscv_sync_kernel_root_range(virt, end);
 	riscv_tlb_shootdown(virt, size, transaction.hierarchy_changed);
 	if (ok) paging_transaction_commit(&transaction);
 	else {
 		paging_transaction_rollback(&transaction, riscv_transaction_restore, NULL);
+		if (space == &kernel_space) riscv_sync_kernel_root_range(virt, end);
 		riscv_tlb_shootdown(virt, size, transaction.hierarchy_changed);
 		paging_transaction_abort(&transaction);
 	}
@@ -625,10 +686,12 @@ bool hal_paging_protect(struct hal_paging_space* space, uintptr_t virt, size_t s
 	bool ok = root != NULL && riscv_range_present(space, virt, end) &&
 	          riscv_prepare_range(root, paging_levels - 1, virt, end, &transaction) &&
 	          riscv_change_range(root, paging_levels - 1, virt, end, true, flags, &transaction);
+	if (space == &kernel_space) riscv_sync_kernel_root_range(virt, end);
 	riscv_tlb_shootdown(virt, size, transaction.hierarchy_changed);
 	if (ok) paging_transaction_commit(&transaction);
 	else {
 		paging_transaction_rollback(&transaction, riscv_transaction_restore, NULL);
+		if (space == &kernel_space) riscv_sync_kernel_root_range(virt, end);
 		riscv_tlb_shootdown(virt, size, transaction.hierarchy_changed);
 		paging_transaction_abort(&transaction);
 	}
@@ -739,10 +802,12 @@ bool hal_paging_remap(struct hal_paging_space* space, const struct hal_paging_re
 									  request->virtual_address,
 									  request->physical_address,
 									  &transaction);
+	if (space == &kernel_space) riscv_sync_kernel_root_range(request->virtual_address, end);
 	riscv_tlb_shootdown(request->virtual_address, request->size, transaction.hierarchy_changed);
 	if (ok) paging_transaction_commit(&transaction);
 	else {
 		paging_transaction_rollback(&transaction, riscv_transaction_restore, NULL);
+		if (space == &kernel_space) riscv_sync_kernel_root_range(request->virtual_address, end);
 		riscv_tlb_shootdown(request->virtual_address, request->size, transaction.hierarchy_changed);
 		paging_transaction_abort(&transaction);
 	}
@@ -789,10 +854,12 @@ bool hal_paging_map(struct hal_paging_space* space, const struct hal_paging_map_
 		        riscv_leaf_flags(request->flags, request->memory_type);
 		mapped += riscv_leaf_size(level);
 	}
+	if (space == &kernel_space) riscv_sync_kernel_root_range(request->virtual_address, end);
 	riscv_tlb_shootdown(request->virtual_address, request->size, transaction.hierarchy_changed);
 	if (ok) paging_transaction_commit(&transaction);
 	else {
 		paging_transaction_rollback(&transaction, riscv_transaction_restore, NULL);
+		if (space == &kernel_space) riscv_sync_kernel_root_range(request->virtual_address, end);
 		riscv_tlb_shootdown(request->virtual_address, request->size, transaction.hierarchy_changed);
 		paging_transaction_abort(&transaction);
 	}

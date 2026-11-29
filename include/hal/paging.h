@@ -73,8 +73,8 @@ bool hal_paging_memory_type_supported(enum memory_type memory_type);
 /* Create a process paging space with the required kernel mappings. */
 bool hal_paging_space_create(struct hal_paging_space** out_space);
 
-/* Destroy one paging space and release its architecture-owned translation state. */
-void hal_paging_space_destroy(struct hal_paging_space* space);
+/* Destroy one inactive paging space and release its architecture-owned translation state. */
+bool hal_paging_space_destroy(struct hal_paging_space* space);
 
 /* Activate one process paging space on the current CPU. */
 bool hal_paging_activate(const struct hal_paging_space* space);

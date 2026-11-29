@@ -52,8 +52,9 @@ bool hal_paging_space_create(struct hal_paging_space** out_space) {
 	return true;
 }
 
-void hal_paging_space_destroy(struct hal_paging_space* space) {
+bool hal_paging_space_destroy(struct hal_paging_space* space) {
 	(void)space;
+	return true;
 }
 
 bool hal_paging_activate(const struct hal_paging_space* space) {

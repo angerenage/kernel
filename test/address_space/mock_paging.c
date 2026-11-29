@@ -144,11 +144,12 @@ bool hal_paging_space_create(struct hal_paging_space** out_space) {
 	return false;
 }
 
-void hal_paging_space_destroy(struct hal_paging_space* space) {
-	if (space == NULL || space == &kernel_space) return;
+bool hal_paging_space_destroy(struct hal_paging_space* space) {
+	if (space == NULL || space == &kernel_space) return false;
 	for (size_t i = 0u; i < MOCK_PAGING_MAX_MAPPINGS; i++)
 		if (mappings[i].space == space) mappings[i].present = false;
 	*space = (struct hal_paging_space){0};
+	return true;
 }
 
 bool hal_paging_activate(const struct hal_paging_space* space) {

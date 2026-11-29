@@ -100,6 +100,7 @@ static void kernel_selftest_address_space_large_leaf_split(struct kernel_selftes
 	mapped = true;
 	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_activate(space), cleanup);
 	active = true;
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, !hal_paging_space_destroy(space), cleanup);
 	*(volatile uint64_t*)virtual = 0x123456789abcdef0ull;
 	*(volatile uint64_t*)(virtual + paging->minimum_leaf_size) = 0x1122334455667788ull;
 	*(volatile uint64_t*)(virtual + large_size - sizeof(uint64_t)) = 0x0fedcba987654321ull;
@@ -215,7 +216,7 @@ static void kernel_selftest_address_space_large_leaf_split(struct kernel_selftes
 cleanup:
 	if (active) (void)hal_paging_activate(hal_paging_kernel_space());
 	if (mapped) (void)hal_paging_unmap(space, virtual, large_size);
-	if (space != NULL) hal_paging_space_destroy(space);
+	if (space != NULL) (void)hal_paging_space_destroy(space);
 	if (allocation.size != 0u) (void)pmm_free(allocation);
 }
 
@@ -263,8 +264,58 @@ static void kernel_selftest_address_space_process_space_rejects_kernel_mutation(
 			cleanup);
 
 cleanup:
-	if (space != NULL) hal_paging_space_destroy(space);
+	if (space != NULL) (void)hal_paging_space_destroy(space);
 	if (allocation.size != 0u) (void)pmm_free(allocation);
+}
+
+static void kernel_selftest_address_space_new_kernel_root_is_shared(struct kernel_selftest_context* ctx) {
+#if defined(PLATFORM_PC_X86_64) || defined(PLATFORM_PC_RISCV64)
+	const struct hal_paging_info* paging = hal_paging_info();
+	struct hal_paging_space* space = NULL;
+	struct pmm_extent allocation = {0};
+	uintptr_t virtual = 0u;
+	size_t root_span = 0u;
+	bool mapped = false;
+
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, paging != NULL && paging->minimum_leaf_size != 0u, cleanup);
+#if defined(PLATFORM_PC_X86_64)
+	root_span = (size_t)1u << 39u;
+#else
+	for (unsigned shift = 0u; shift < sizeof(size_t) * 8u; shift++)
+		if ((paging->leaf_size_mask & (1ull << shift)) != 0u) root_span = (size_t)1u << shift;
+#endif
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, root_span != 0u, cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(
+			ctx, pmm_alloc(&(const struct pmm_alloc_request){.size = paging->minimum_leaf_size}, &allocation), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_space_create(&space), cleanup);
+	for (size_t index = 1u; index < 32u && index <= (UINTPTR_MAX - mm_info.direct_map_offset) / root_span; index++) {
+		uintptr_t candidate = mm_info.direct_map_offset + index * root_span;
+		if (hal_paging_query(hal_paging_kernel_space(), candidate, NULL)) continue;
+		if (!hal_paging_map(hal_paging_kernel_space(),
+					&(const struct hal_paging_map_request){
+						.virtual_address = candidate,
+						.physical_address = allocation.address,
+						.size = paging->minimum_leaf_size,
+						.flags = HAL_PAGE_READ | HAL_PAGE_WRITE | HAL_PAGE_GLOBAL,
+						.memory_type = MEMORY_TYPE_NORMAL,
+					}))
+			continue;
+		virtual = candidate;
+		mapped = true;
+		break;
+	}
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, mapped, cleanup);
+	struct hal_paging_translation translation;
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, hal_paging_query(space, virtual, &translation), cleanup);
+	KERNEL_SELFTEST_ASSERT_GOTO(ctx, translation.physical_address == allocation.address, cleanup);
+
+cleanup:
+	if (mapped) (void)hal_paging_unmap(hal_paging_kernel_space(), virtual, paging->minimum_leaf_size);
+	if (space != NULL) (void)hal_paging_space_destroy(space);
+	if (allocation.size != 0u) (void)pmm_free(allocation);
+#else
+	(void)ctx;
+#endif
 }
 
 static void kernel_selftest_address_space_fault_in_covers_requested_range(struct kernel_selftest_context* ctx) {
@@ -312,6 +363,7 @@ static const struct kernel_selftest_case kernel_address_space_selftests[] = {
 	{.name = "large_leaf_split", .run = kernel_selftest_address_space_large_leaf_split},
 	{.name = "process_space_rejects_kernel_mutation",
 		.run = kernel_selftest_address_space_process_space_rejects_kernel_mutation},
+	{.name = "new_kernel_root_is_shared", .run = kernel_selftest_address_space_new_kernel_root_is_shared},
 	{.name = "fault_in_covers_requested_range", .run = kernel_selftest_address_space_fault_in_covers_requested_range},
 };
 
