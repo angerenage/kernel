@@ -605,6 +605,12 @@ test_suites = [
 		'suites': ['unit', 'platform'],
 	},
 	{
+		'name': 'paging_ack',
+		'sources': files('platform/paging_ack_test.c'),
+		'link_with': core_test_lib,
+		'suites': ['unit', 'platform'],
+	},
+	{
 		'name': 'paging_transaction',
 		'sources': files(
 			'platform/paging_transaction_test.c',

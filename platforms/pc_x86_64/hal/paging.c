@@ -15,6 +15,7 @@
 #include <core/spinlock.h>
 #include <kernel/trace.h>
 
+#include "../../paging_ack.h"
 #include "../../paging_range.h"
 #include "../../paging_release.h"
 #include "../../paging_transaction.h"
@@ -303,12 +304,7 @@ static void x86_tlb_shootdown_range(const struct hal_paging_space* space, uintpt
 
 	kernel_trace_emit(
 			KERNEL_TRACE_EVENT_VM_PHASE, KERNEL_TRACE_RECORD_BEGIN, trace_tid, KERNEL_TRACE_VM_TLB_SHOOTDOWN_WAIT);
-	for (size_t target_index = 0u; target_index < X86_TLB_MAX_CPUS; target_index++) {
-		if ((targets & (1ull << target_index)) == 0u) continue;
-		while (__atomic_load_n(&x86_tlb_ack[target_index], __ATOMIC_ACQUIRE) != generation) {
-			__asm__ volatile("pause" : : : "memory");
-		}
-	}
+	if (!paging_wait_for_acknowledgements(x86_tlb_ack, targets, generation, PAGING_REMOTE_ACK_RELAXATION_LIMIT)) hcf();
 	kernel_trace_emit(
 			KERNEL_TRACE_EVENT_VM_PHASE, KERNEL_TRACE_RECORD_END, trace_tid, KERNEL_TRACE_VM_TLB_SHOOTDOWN_WAIT);
 	spinlock_unlock_irqrestore(&x86_tlb_shootdown_lock, shootdown_state);

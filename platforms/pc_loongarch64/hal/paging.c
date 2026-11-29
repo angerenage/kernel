@@ -14,6 +14,7 @@
 #include <core/pmm.h>
 #include <core/spinlock.h>
 
+#include "../../paging_ack.h"
 #include "../../paging_range.h"
 #include "../../paging_release.h"
 #include "../../paging_transaction.h"
@@ -204,10 +205,7 @@ static inline void loongarch_tlb_shootdown(void) {
 		if (target->index >= LOONGARCH_TLB_MAX_CPUS || !loongarch64_ipi_send(target, LOONGARCH64_IPI_VECTOR_TLB)) hcf();
 		targets |= 1ull << target->index;
 	}
-	for (size_t i = 0u; i < topology->cpu_count; i++) {
-		if ((targets & (1ull << i)) == 0u) continue;
-		while (__atomic_load_n(&tlb_ack[i], __ATOMIC_ACQUIRE) != generation) spinlock_relax();
-	}
+	if (!paging_wait_for_acknowledgements(tlb_ack, targets, generation, PAGING_REMOTE_ACK_RELAXATION_LIMIT)) hcf();
 }
 
 static inline bool loongarch_upper_half(uintptr_t virt) {
