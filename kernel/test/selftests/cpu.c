@@ -398,6 +398,12 @@ static void kernel_selftest_cpu_loongarch_interrupt_contract(struct kernel_selft
 		return;
 	}
 	KERNEL_SELFTEST_ASSERT(ctx, hal_interrupt_message_range_count() == 1u);
+	if (message_range.delivery.domain == LOONGARCH64_DELIVERY_DOMAIN_AVEC) {
+		KERNEL_SELFTEST_ASSERT(ctx,
+				message_range.delivery.base == AVEC_VECTOR_BASE &&
+						message_range.delivery.limit == AVEC_VECTOR_BASE + AVEC_VECTOR_COUNT &&
+						message_range.delivery.limit == AVEC_VECTOR_LIMIT);
+	}
 	struct hal_interrupt_message_request request = {
 		.domain = message_range.domain,
 		.target = cpu_current(),

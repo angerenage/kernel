@@ -76,7 +76,11 @@ bool loongarch64_avec_range(struct hal_interrupt_message_range* out_range) {
 	if (!avec_available || out_range == NULL) return false;
 	*out_range = (struct hal_interrupt_message_range){
 		.domain = avec_redirect ? LOONGARCH64_MESSAGE_DOMAIN_REDIRECT : LOONGARCH64_MESSAGE_DOMAIN_AVEC,
-		.delivery = {.domain = LOONGARCH64_DELIVERY_DOMAIN_AVEC, .base = AVEC_VECTOR_BASE, .limit = AVEC_VECTOR_COUNT}
+		.delivery = {
+			.domain = LOONGARCH64_DELIVERY_DOMAIN_AVEC,
+			.base = AVEC_VECTOR_BASE,
+			.limit = AVEC_VECTOR_BASE + AVEC_VECTOR_COUNT
+		}
 	};
 	return true;
 }

@@ -13,6 +13,7 @@
 
 #include "avec.h"
 #include "controller.h"
+#include "discovery.h"
 #include "eiointc.h"
 #include "fixed.h"
 #include "liointc.h"
@@ -96,6 +97,20 @@ static uint8_t controller_lock;
 static struct dt_node eio_dt_node = DT_NODE_INVALID;
 static struct dt_node pch_dt_node = DT_NODE_INVALID;
 static struct dt_node msi_dt_node = DT_NODE_INVALID;
+
+static void reset_discovery_state(void) {
+	memset(fixed_controllers, 0, sizeof(fixed_controllers));
+	fixed_controller_count = 0u;
+	memset(&eiointc, 0, sizeof(eiointc));
+	memset(&htvec, 0, sizeof(htvec));
+	memset(&pch_msi, 0, sizeof(pch_msi));
+	memset(lio_cascades, 0, sizeof(lio_cascades));
+	memset(lio_cascade_maps, 0, sizeof(lio_cascade_maps));
+	eio_dt_node = DT_NODE_INVALID;
+	pch_dt_node = DT_NODE_INVALID;
+	msi_dt_node = DT_NODE_INVALID;
+	loongarch64_fixed_target = NULL;
+}
 
 uint32_t loongarch64_mmio_read32(volatile uint8_t* base, uint32_t offset) {
 	return *(volatile uint32_t*)(base + offset);
@@ -386,17 +401,17 @@ static bool discover_acpi(void) {
 
 bool loongarch64_interrupt_controllers_discover(void) {
 	if (controllers_discovered) return true;
-	memset(fixed_controllers, 0, sizeof(fixed_controllers));
-	fixed_controller_count = 0u;
-	memset(&eiointc, 0, sizeof(eiointc));
-	memset(&htvec, 0, sizeof(htvec));
-	memset(&pch_msi, 0, sizeof(pch_msi));
-	memset(lio_cascades, 0, sizeof(lio_cascades));
-	memset(lio_cascade_maps, 0, sizeof(lio_cascade_maps));
-	if (!discover_fdt()) (void)discover_acpi();
-	loongarch64_avec_discover();
+	reset_discovery_state();
+	if (!loongarch64_interrupt_discover_with_fallback(discover_fdt, discover_acpi, reset_discovery_state)) {
+		reset_discovery_state();
+		return false;
+	}
 	loongarch64_fixed_target = cpu_bsp();
-	if (loongarch64_fixed_target == NULL) return false;
+	if (loongarch64_fixed_target == NULL) {
+		reset_discovery_state();
+		return false;
+	}
+	loongarch64_avec_discover();
 	controllers_discovered = true;
 	return true;
 }
