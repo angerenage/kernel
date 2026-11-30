@@ -11,6 +11,7 @@
 #include <core/cpu.h>
 #include <core/interrupt.h>
 
+#include "../../../interrupt_sync.h"
 #include "aplic.h"
 #include "interrupts.h"
 
@@ -240,11 +241,9 @@ bool riscv64_imsic_set_enabled(const struct cpu* cpu, uint32_t id, bool enabled)
 	}
 	uint64_t generation = __atomic_add_fetch(&imsic.requested[cpu->index], 1u, __ATOMIC_ACQ_REL);
 	if (cpu == cpu_current()) riscv64_imsic_sync_local();
-	else {
-		hal_cpu_kick(cpu);
-		/* The target is online and interrupt-ready, so its wake IPI will apply this generation. */
-		while (__atomic_load_n(&imsic.applied[cpu->index], __ATOMIC_ACQUIRE) < generation) __asm__ volatile("nop");
-	}
+	else if (!interrupt_sync_remote_generation(
+					 hal_cpu_kick(cpu), &imsic.applied[cpu->index], generation, INTERRUPT_REMOTE_SYNC_RELAXATION_LIMIT))
+		return false;
 	return true;
 }
 
