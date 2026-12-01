@@ -53,6 +53,7 @@ struct address_space {
 			uint32_t context_id;
 			struct hal_iommu_space_state hal;
 			uint64_t reference_count;
+			uint64_t unquiesced_binding_count;
 		} device;
 	} backend;
 	struct spinlock lock;

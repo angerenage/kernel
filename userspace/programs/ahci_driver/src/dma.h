@@ -30,6 +30,9 @@ struct ahci_dma_buffer {
 /* Acquire the device's DMA source and allocator, then bind a fresh device address space. */
 bool ahci_dma_initialize(cap_id_t device_cap, struct ahci_dma_context* out_context);
 
+/* Declare the binding quiescent after every command engine stops. */
+bool ahci_dma_quiesce(const struct ahci_dma_context* context);
+
 /* Allocate zeroed DMA memory visible to both the driver and controller. */
 bool ahci_dma_buffer_allocate(const struct ahci_dma_context* context, size_t size, memory_access_t device_access,
 		struct ahci_dma_buffer* out_buffer);

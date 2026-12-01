@@ -121,3 +121,8 @@ syscall_status_t dma_binding_unbind(cap_id_t binding_cap) {
 	const struct dma_binding_unbind_request request = {.header = {.op = DMA_BINDING_OP_UNBIND}};
 	return fixed_call(binding_cap, &request, sizeof(request), NULL, 0u, DMA_BINDING_OP_UNBIND);
 }
+
+syscall_status_t dma_binding_quiesce(cap_id_t binding_cap) {
+	const struct dma_binding_quiesce_request request = {.header = {.op = DMA_BINDING_OP_QUIESCE}};
+	return fixed_call(binding_cap, &request, sizeof(request), NULL, 0u, DMA_BINDING_OP_QUIESCE);
+}

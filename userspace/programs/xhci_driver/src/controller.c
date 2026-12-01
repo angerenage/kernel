@@ -246,16 +246,18 @@ bool xhci_controller_poll(struct xhci_controller* c) {
 }
 
 void xhci_controller_stop(struct xhci_controller* c) {
+	bool dma_stopped = !c->owned;
 	if (c->owned) xhci_device_release_all(c);
 	if (c->owned && c->mmio != NULL && in_bar(c, (size_t)c->op + XHCI_OP_USBCMD, 4u)) {
 		wr(c, (size_t)c->op + XHCI_OP_USBCMD, reg(c, (size_t)c->op + XHCI_OP_USBCMD) & ~XHCI_CMD_RS);
-		(void)wait_bits(c, (size_t)c->op + XHCI_OP_USBSTS, XHCI_STS_HCH, XHCI_STS_HCH, XHCI_TIMEOUT_MS);
+		dma_stopped = wait_bits(c, (size_t)c->op + XHCI_OP_USBSTS, XHCI_STS_HCH, XHCI_STS_HCH, XHCI_TIMEOUT_MS);
 	}
 	if (c->pci_control_cap != CAP_ID_INVALID) {
-		(void)pci_control_set_dma_enabled(c->pci_control_cap, false, NULL);
+		if (pci_control_set_dma_enabled(c->pci_control_cap, false, NULL) == SYSCALL_STATUS_OK) dma_stopped = true;
 		(void)cap_drop(c->pci_control_cap);
 		c->pci_control_cap = CAP_ID_INVALID;
 	}
+	if (c->dma.binding_cap != CAP_ID_INVALID && (!dma_stopped || !xhci_dma_quiesce(&c->dma))) return;
 	xhci_ring_release(&c->events);
 	xhci_ring_release(&c->commands);
 	xhci_dma_buffer_release(&c->erst);

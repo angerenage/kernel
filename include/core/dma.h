@@ -43,6 +43,9 @@ bool dma_mapping_sync(struct address_space* device_space, struct mapping* mappin
 /* Attach a DMA source to a device AddressSpace. */
 bool dma_bind(dma_source_t source, struct address_space* device_space, struct dma_binding** out_binding);
 
+/* Declare that the attached source can no longer issue DMA. */
+bool dma_binding_quiesce(struct dma_binding* binding);
+
 /* Detach a DMA source from its device AddressSpace. */
 bool dma_unbind(struct dma_binding* binding);
 
@@ -64,3 +67,6 @@ struct address_space* dma_binding_address_space(struct dma_binding* binding);
 
 /* Return whether a DMA binding remains attached. */
 bool dma_binding_is_active(const struct dma_binding* binding);
+
+/* Return whether an active DMA binding has been declared quiescent. */
+bool dma_binding_is_quiesced(const struct dma_binding* binding);

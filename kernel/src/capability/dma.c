@@ -17,10 +17,11 @@
 #define DMA_RESOURCE_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_READ | CAP_MANAGE | CAP_DELEGATE))
 #define DMA_SOURCE_CAP_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_ALLOCATE | CAP_MANAGE | CAP_DELEGATE))
 #define DMA_ADDRESS_SPACE_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_READ | CAP_WRITE | CAP_MAP | CAP_DELEGATE))
-#define DMA_BINDING_CAP_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_DESTROY | CAP_DELEGATE))
+#define DMA_BINDING_CAP_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_MANAGE | CAP_DESTROY | CAP_DELEGATE))
 
 struct kernel_dma_source {
 	dma_source_t source;
+	bool orphaned;
 	struct kernel_dma_source* next;
 };
 
@@ -104,12 +105,32 @@ static void dma_source_remove(struct kernel_dma_source* managed) {
 	spinlock_unlock_irqrestore(&claimed_sources_lock, state);
 }
 
+static void dma_source_release_orphan(dma_source_t source) {
+	struct kernel_dma_source* retired = NULL;
+	struct irq_state state = spinlock_lock_irqsave(&claimed_sources_lock);
+	for (struct kernel_dma_source** link = &claimed_sources; *link != NULL; link = &(*link)->next) {
+		if ((*link)->source != source || !(*link)->orphaned) continue;
+		retired = *link;
+		*link = retired->next;
+		break;
+	}
+	spinlock_unlock_irqrestore(&claimed_sources_lock, state);
+	free(retired);
+}
+
 static void dma_source_destroy(uint64_t object_id) {
 	struct kernel_dma_source* managed = (struct kernel_dma_source*)(uintptr_t)object_id;
 	struct dma_binding* binding;
 
 	if (managed == NULL) return;
 	if (dma_binding_recover(managed->source, &binding)) {
+		if (!dma_binding_is_quiesced(binding)) {
+			struct irq_state state = spinlock_lock_irqsave(&claimed_sources_lock);
+			managed->orphaned = true;
+			spinlock_unlock_irqrestore(&claimed_sources_lock, state);
+			dma_binding_release(binding);
+			return;
+		}
 		if (!dma_unbind(binding) && dma_binding_is_active(binding)) hcf();
 		dma_binding_release(binding);
 	}
@@ -251,6 +272,7 @@ static syscall_result_t dma_source_bind_handler(const struct cap_request* req, d
 
 	response.binding_cap = dma_binding_publish(binding, req->caller);
 	if (response.binding_cap == CAP_ID_INVALID) {
+		if (!dma_binding_quiesce(binding)) hcf();
 		if (!dma_unbind(binding) && dma_binding_is_active(binding)) hcf();
 		dma_binding_release(binding);
 		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
@@ -258,6 +280,7 @@ static syscall_result_t dma_source_bind_handler(const struct cap_request* req, d
 
 	result = cap_kernel_write_response(req, &response, sizeof(response));
 	if (result.status != SYSCALL_STATUS_OK) {
+		if (!dma_binding_quiesce(binding)) hcf();
 		if (!dma_unbind(binding) && dma_binding_is_active(binding)) hcf();
 		(void)cap_destroy_by_id(response.binding_cap);
 	}
@@ -333,13 +356,22 @@ static syscall_result_t dma_binding_unbind_handler(const struct cap_request* req
 	cap = cap_acquire(req->cap_id);
 	if (cap == NULL) return syscall_result_error(SYSCALL_STATUS_UNAVAILABLE, 0u);
 	cap_object_id_t object_id = cap->cap_object_id;
+	dma_source_t source = dma_binding_source(binding);
 	if (!dma_unbind(binding)) {
 		cap_release(cap);
 		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
 	}
 	bool destroyed = cap_object_destroy_with_id(object_id);
 	cap_release(cap);
+	dma_source_release_orphan(source);
 	return destroyed ? syscall_result_ok(0u) : syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+}
+
+static syscall_result_t dma_binding_quiesce_handler(const struct cap_request* req, struct dma_binding* binding) {
+	struct dma_binding_quiesce_request request;
+	if ((req->rights & CAP_MANAGE) == 0u) return syscall_result_error(SYSCALL_STATUS_DENIED, 0u);
+	if (!copy_request(req, &request, sizeof(request))) return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
+	return dma_binding_quiesce(binding) ? syscall_result_ok(0u) : syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
 }
 
 static syscall_result_t dma_binding_handler(const struct cap_request* req) {
@@ -350,6 +382,8 @@ static syscall_result_t dma_binding_handler(const struct cap_request* req) {
 
 	struct dma_binding* binding = (struct dma_binding*)(uintptr_t)req->object_id;
 	switch (header.op) {
+	case DMA_BINDING_OP_QUIESCE:
+		return dma_binding_quiesce_handler(req, binding);
 	case DMA_BINDING_OP_UNBIND:
 		return dma_binding_unbind_handler(req, binding);
 	default:

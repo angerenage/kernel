@@ -95,6 +95,7 @@ Test(dma, source_resolution_and_lazy_init) {
 	struct dma_binding* binding;
 	cr_assert(dma_bind(source, space, &binding));
 	cr_assert_not_null(binding);
+	cr_assert(dma_binding_quiesce(binding));
 	cr_assert(dma_unbind(binding));
 	dma_binding_release(binding);
 	address_space_device_release(space);
@@ -157,6 +158,11 @@ Test(dma, unrouted_pci_requesters_use_contiguous_direct_dma) {
 	struct dma_binding* binding;
 	cr_assert(dma_bind(source, space, &binding));
 	cr_assert(dma_mapping_sync(space, mapping, 0u, 2u * granule, DMA_SYNC_FOR_DEVICE));
+	cr_assert_not(dma_unbind(binding));
+	cr_assert_not(address_space_protect(space, mapping, MEMORY_ACCESS_READ));
+	cr_assert_not(address_space_unmap(space, mapping));
+	cr_assert(dma_binding_quiesce(binding));
+	cr_assert(address_space_protect(space, mapping, MEMORY_ACCESS_READ));
 	cr_assert(dma_unbind(binding));
 	dma_binding_release(binding);
 	cr_assert(address_space_unmap(space, mapping));
@@ -380,6 +386,7 @@ Test(dma, duplicate_bind_fails) {
 	cr_assert_null(binding2);
 
 	if (binding1) {
+		cr_assert(dma_binding_quiesce(binding1));
 		cr_assert(dma_unbind(binding1));
 		dma_binding_release(binding1);
 	}
@@ -445,6 +452,7 @@ Test(dma, unbind_then_recover_fails) {
 	struct dma_binding* binding;
 	cr_assert(dma_bind(source, space, &binding));
 	cr_assert_not_null(binding);
+	cr_assert(dma_binding_quiesce(binding));
 	cr_assert(dma_unbind(binding));
 
 	struct dma_binding* recovered;
@@ -481,6 +489,7 @@ Test(dma, binding_address_space_lifetime) {
 	cr_assert_not_null(space_from_binding);
 	address_space_device_release(space_from_binding);
 
+	cr_assert(dma_binding_quiesce(binding));
 	cr_assert(dma_unbind(binding));
 	cr_assert_null(dma_binding_address_space(binding));
 	dma_binding_release(binding);

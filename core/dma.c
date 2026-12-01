@@ -19,6 +19,7 @@ struct dma_binding {
 	struct address_space* address_space;
 	struct hal_iommu_attachment_state attachment;
 	bool active;
+	bool quiesced;
 	struct dma_binding* next;
 	uint32_t controller_index;
 };
@@ -570,6 +571,18 @@ bool dma_binding_is_active(const struct dma_binding* binding) {
 	return active;
 }
 
+bool dma_binding_is_quiesced(const struct dma_binding* binding) {
+	struct dma_controller* controller;
+	bool quiesced;
+	if (binding == NULL) return false;
+	controller = dma_controller_at_index(binding->controller_index);
+	if (controller == NULL) return false;
+	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
+	quiesced = binding->active && binding->quiesced;
+	spinlock_unlock_irqrestore(&controller->lock, state);
+	return quiesced;
+}
+
 bool dma_bind(dma_source_t source, struct address_space* device_space, struct dma_binding** out_binding) {
 	uint32_t controller_index;
 	uint32_t local_source_id;
@@ -596,6 +609,8 @@ bool dma_bind(dma_source_t source, struct address_space* device_space, struct dm
 	binding->source = source;
 	binding->address_space = device_space;
 	binding->controller_index = controller_index;
+	if (__atomic_fetch_add(&device_space->backend.device.unquiesced_binding_count, 1u, __ATOMIC_ACQ_REL) == UINT64_MAX)
+		hcf();
 
 	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
 	if (dma_binding_find(controller, source) != NULL ||
@@ -604,6 +619,8 @@ bool dma_bind(dma_source_t source, struct address_space* device_space, struct dm
 																	local_source_id,
 																	&binding->attachment))) {
 		spinlock_unlock_irqrestore(&controller->lock, state);
+		if (__atomic_fetch_sub(&device_space->backend.device.unquiesced_binding_count, 1u, __ATOMIC_ACQ_REL) == 0u)
+			hcf();
 		address_space_device_release(device_space);
 		free(binding);
 		return false;
@@ -613,6 +630,26 @@ bool dma_bind(dma_source_t source, struct address_space* device_space, struct dm
 	controller->bindings = binding;
 	spinlock_unlock_irqrestore(&controller->lock, state);
 	*out_binding = binding;
+	return true;
+}
+
+bool dma_binding_quiesce(struct dma_binding* binding) {
+	struct dma_controller* controller;
+	struct address_space* space;
+	if (binding == NULL) return false;
+	controller = dma_controller_at_index(binding->controller_index);
+	if (!dma_controller_is_initialized(controller)) return false;
+
+	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
+	if (!binding->active || binding->quiesced || binding->address_space == NULL) {
+		spinlock_unlock_irqrestore(&controller->lock, state);
+		return false;
+	}
+	space = binding->address_space;
+	uint64_t old = __atomic_fetch_sub(&space->backend.device.unquiesced_binding_count, 1u, __ATOMIC_ACQ_REL);
+	if (old == 0u) hcf();
+	binding->quiesced = true;
+	spinlock_unlock_irqrestore(&controller->lock, state);
 	return true;
 }
 
@@ -630,7 +667,7 @@ bool dma_unbind(struct dma_binding* binding) {
 	if (!dma_controller_is_initialized(controller)) return false;
 
 	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
-	if (!binding->active) {
+	if (!binding->active || !binding->quiesced) {
 		spinlock_unlock_irqrestore(&controller->lock, state);
 		return false;
 	}

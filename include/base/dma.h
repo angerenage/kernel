@@ -105,6 +105,7 @@ struct dma_source_recover_response {
 /* Operations accepted by a DMA Binding capability. */
 enum dma_binding_op {
 	DMA_BINDING_OP_UNBIND = 0,
+	DMA_BINDING_OP_QUIESCE,
 };
 
 /* Common header for DMA Binding requests. */
@@ -114,5 +115,10 @@ struct dma_binding_request_header {
 
 /* Request to detach the source represented by a DMA Binding capability. */
 struct dma_binding_unbind_request {
+	struct dma_binding_request_header header;
+};
+
+/* Request to declare that the bound source can no longer issue DMA. */
+struct dma_binding_quiesce_request {
 	struct dma_binding_request_header header;
 };

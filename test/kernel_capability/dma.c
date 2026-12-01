@@ -173,7 +173,14 @@ Test(kernel_capability_dma, device_resources_map_sync_bind_recover_and_unbind) {
 	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
 	cr_assert_neq(recover_response.binding_cap, CAP_ID_INVALID);
 
+	const struct dma_binding_quiesce_request quiesce_request = {.header = {.op = DMA_BINDING_OP_QUIESCE}};
 	const struct dma_binding_unbind_request unbind_request = {.header = {.op = DMA_BINDING_OP_UNBIND}};
+	result = kernel_capability_test_call(
+			recover_response.binding_cap, &unbind_request, sizeof(unbind_request), NULL, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+	result = kernel_capability_test_call(
+			recover_response.binding_cap, &quiesce_request, sizeof(quiesce_request), NULL, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
 	result = kernel_capability_test_call(
 			recover_response.binding_cap, &unbind_request, sizeof(unbind_request), NULL, 0u);
 	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
@@ -295,7 +302,7 @@ Test(kernel_capability_dma, source_claims_are_exclusive_releasable_and_transacti
 	kernel_capability_test_end(&ctx);
 }
 
-Test(kernel_capability_dma, dropping_source_authority_detaches_an_active_binding) {
+Test(kernel_capability_dma, dropping_source_authority_quarantines_an_unquiesced_binding) {
 	struct kernel_capability_test_context ctx;
 	kernel_capability_test_begin(&ctx, "kernel-cap/dma-source-drop");
 	cap_id_t dma_cap = dma_test_grant(&ctx);
@@ -320,14 +327,24 @@ Test(kernel_capability_dma, dropping_source_authority_detaches_an_active_binding
 	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
 
 	cr_assert(cap_destroy_by_id(source_cap));
+	const struct dma_binding_quiesce_request quiesce_request = {.header = {.op = DMA_BINDING_OP_QUIESCE}};
 	const struct dma_binding_unbind_request unbind_request = {.header = {.op = DMA_BINDING_OP_UNBIND}};
 	result = kernel_capability_test_call(bind_response.binding_cap, &unbind_request, sizeof(unbind_request), NULL, 0u);
 	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
-	cr_assert(cap_destroy_by_id(bind_response.binding_cap));
+	result =
+			kernel_capability_test_call(bind_response.binding_cap, &quiesce_request, sizeof(quiesce_request), NULL, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	result = kernel_capability_test_call(bind_response.binding_cap, &unbind_request, sizeof(unbind_request), NULL, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
 
 	source_cap = claim_source(dma_cap, source);
 	result = kernel_capability_test_call(
 			source_cap, &bind_request, sizeof(bind_request), &bind_response, sizeof(bind_response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	result = kernel_capability_test_call(bind_response.binding_cap, &unbind_request, sizeof(unbind_request), NULL, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+	result =
+			kernel_capability_test_call(bind_response.binding_cap, &quiesce_request, sizeof(quiesce_request), NULL, 0u);
 	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
 	result = kernel_capability_test_call(bind_response.binding_cap, &unbind_request, sizeof(unbind_request), NULL, 0u);
 	cr_assert_eq(result.status, SYSCALL_STATUS_OK);

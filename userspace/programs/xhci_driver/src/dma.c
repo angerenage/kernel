@@ -29,7 +29,10 @@ static bool align_up(size_t value, size_t alignment, size_t* out_value) {
 
 void xhci_dma_deinitialize(struct xhci_dma_context* context) {
 	if (context == NULL) return;
-	if (context->binding_cap != CAP_ID_INVALID) (void)dma_binding_unbind(context->binding_cap);
+	if (context->binding_cap != CAP_ID_INVALID) {
+		(void)dma_binding_quiesce(context->binding_cap);
+		(void)dma_binding_unbind(context->binding_cap);
+	}
 	if (context->device_space_cap != CAP_ID_INVALID) (void)cap_drop(context->device_space_cap);
 	if (context->process_space_cap != CAP_ID_INVALID) (void)cap_drop(context->process_space_cap);
 	if (context->memory_allocator_cap != CAP_ID_INVALID) (void)cap_drop(context->memory_allocator_cap);
@@ -41,6 +44,11 @@ void xhci_dma_deinitialize(struct xhci_dma_context* context) {
 		.binding_cap = CAP_ID_INVALID,
 		.process_space_cap = CAP_ID_INVALID,
 	};
+}
+
+bool xhci_dma_quiesce(const struct xhci_dma_context* context) {
+	return context != NULL && context->binding_cap != CAP_ID_INVALID &&
+	       dma_binding_quiesce(context->binding_cap) == SYSCALL_STATUS_OK;
 }
 
 bool xhci_dma_initialize(cap_id_t device_cap, struct xhci_dma_context* out_context) {

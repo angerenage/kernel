@@ -25,3 +25,6 @@ syscall_status_t dma_source_recover(cap_id_t source_cap, cap_id_t* out_binding_c
 
 /* Explicitly detach the source represented by one Binding capability. */
 syscall_status_t dma_binding_unbind(cap_id_t binding_cap);
+
+/* Declare the source quiescent before mappings are removed or it is detached. */
+syscall_status_t dma_binding_quiesce(cap_id_t binding_cap);

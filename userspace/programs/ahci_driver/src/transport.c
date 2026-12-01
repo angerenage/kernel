@@ -352,6 +352,7 @@ static bool add_port(struct ahci_transport* transport, volatile struct ahci_port
 }
 
 static void cleanup(struct ahci_transport* transport) {
+	bool dma_stopped = true;
 	if (transport->registers != NULL) transport->registers->global_host_control &= ~AHCI_GHC_IE;
 	for (uint32_t index = 0u; index < transport->port_count; index++)
 		transport->ports[index].registers->interrupt_enable = 0u;
@@ -364,6 +365,16 @@ static void cleanup(struct ahci_transport* transport) {
 		(void)signal_destroy(transport->interrupt_signal_cap);
 	}
 	if (transport->interrupt_cap != CAP_ID_INVALID) (void)cap_drop(transport->interrupt_cap);
+	for (uint32_t index = 0u; index < transport->port_count; index++) {
+		struct ahci_port* port = &transport->ports[index];
+		if (port->running && !ahci_port_stop(port)) {
+			fprintf(stderr, "ahci: port %u command engine did not stop\n", port->index);
+			dma_stopped = false;
+		}
+	}
+	if (!dma_stopped || (transport->dma != NULL && transport->dma->binding_cap != CAP_ID_INVALID &&
+								!ahci_dma_quiesce(transport->dma)))
+		return;
 	for (size_t index = 0u; index < AHCI_PORT_COUNT; index++) {
 		if (transport->sessions[index].active) {
 			(void)cap_unpublish(transport->endpoint, transport->sessions[index].object_id);
