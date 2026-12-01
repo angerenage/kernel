@@ -8,6 +8,17 @@ static uintptr_t hal_paging_mock_active_root;
 static struct hal_paging_space kernel_space = {1u};
 static struct hal_paging_space user_space = {2u};
 static const struct hal_paging_info paging_info = {4096u, 1ull << 12};
+static size_t mock_mmio_map_count;
+static size_t mock_mmio_map_fail_after;
+
+void hal_paging_mock_mmio_reset(size_t fail_after) {
+	mock_mmio_map_count = 0u;
+	mock_mmio_map_fail_after = fail_after;
+}
+
+size_t hal_paging_mock_mmio_mapping_count(void) {
+	return mock_mmio_map_count;
+}
 
 struct hal_paging_space* hal_paging_mock_space(uintptr_t root_phys) {
 	user_space.root_phys = root_phys;
@@ -64,9 +75,11 @@ bool hal_paging_activate(const struct hal_paging_space* space) {
 }
 
 bool hal_paging_map(struct hal_paging_space* space, const struct hal_paging_map_request* request) {
-	(void)space;
-	(void)request;
-	return false;
+	if (space != &kernel_space || request == NULL || request->size != paging_info.minimum_leaf_size ||
+			mock_mmio_map_count >= mock_mmio_map_fail_after)
+		return false;
+	mock_mmio_map_count++;
+	return true;
 }
 
 bool hal_paging_remap(struct hal_paging_space* space, const struct hal_paging_remap_request* request) {
@@ -76,9 +89,12 @@ bool hal_paging_remap(struct hal_paging_space* space, const struct hal_paging_re
 }
 
 bool hal_paging_unmap(struct hal_paging_space* space, uintptr_t virt, size_t size) {
-	(void)space;
 	(void)virt;
-	return size != 0u;
+	if (space != &kernel_space || size == 0u || (size & (paging_info.minimum_leaf_size - 1u)) != 0u ||
+			size / paging_info.minimum_leaf_size > mock_mmio_map_count)
+		return false;
+	mock_mmio_map_count -= size / paging_info.minimum_leaf_size;
+	return true;
 }
 
 bool hal_paging_protect(struct hal_paging_space* space, uintptr_t virt, size_t size, uint64_t flags) {

@@ -3,19 +3,12 @@
 #include <string.h>
 
 #include <base/math.h>
+#include <hal/cache.h>
 #include <hal/hcf.h>
 #include <hal/paging.h>
 #include <core/mm.h>
 
 #include "paging_transaction.h"
-
-static inline void iommu_pt_publish(void) {
-#if defined(PLATFORM_PC_AARCH64)
-	__asm__ volatile("dsb oshst" : : : "memory");
-#else
-	__atomic_thread_fence(__ATOMIC_RELEASE);
-#endif
-}
 
 void* iommu_pt_phys_to_virt(uintptr_t address) {
 	return (void*)(address + mm_info.direct_map_offset);
@@ -29,11 +22,14 @@ bool iommu_pt_map_mmio(uintptr_t address, size_t size) {
 	uintptr_t last;
 	if (address > UINTPTR_MAX - (size - 1u)) return false;
 	last = (address + size - 1u) & ~((uintptr_t)granule - 1u);
+	bool found_present = false;
+	bool found_absent = false;
 	for (uintptr_t physical = start;; physical += granule) {
 		if (physical > UINTPTR_MAX - mm_info.direct_map_offset) return false;
 		uintptr_t virtual_address = physical + mm_info.direct_map_offset;
 		struct hal_paging_translation translation;
 		if (hal_paging_query(hal_paging_kernel_space(), virtual_address, &translation)) {
+			found_present = true;
 			if (translation.physical_address != physical ||
 					(translation.flags & (HAL_PAGE_READ | HAL_PAGE_WRITE)) != (HAL_PAGE_READ | HAL_PAGE_WRITE))
 				return false;
@@ -43,7 +39,14 @@ bool iommu_pt_map_mmio(uintptr_t address, size_t size) {
 			if (translation.memory_type != MEMORY_TYPE_DEVICE) return false;
 #endif
 		}
-		else {
+		else found_absent = true;
+		if (physical == last) break;
+	}
+	if (found_present) return !found_absent;
+
+	for (uintptr_t physical = start;; physical += granule) {
+		uintptr_t virtual_address = physical + mm_info.direct_map_offset;
+		{
 			struct hal_paging_map_request request = {
 				.virtual_address = virtual_address,
 				.physical_address = physical,
@@ -56,7 +59,13 @@ bool iommu_pt_map_mmio(uintptr_t address, size_t size) {
 			if (!hal_paging_mapping_supported(request.flags, request.memory_type))
 				request.memory_type = MEMORY_TYPE_NORMAL;
 #endif
-			if (!hal_paging_map(hal_paging_kernel_space(), &request)) return false;
+			if (!hal_paging_map(hal_paging_kernel_space(), &request)) {
+				if (physical != start &&
+						!hal_paging_unmap(
+								hal_paging_kernel_space(), start + mm_info.direct_map_offset, physical - start))
+					hcf();
+				return false;
+			}
 		}
 		if (physical == last) break;
 	}
@@ -120,6 +129,34 @@ static inline bool iommu_pt_entry_leaf(const struct iommu_pt_format* format, uin
 		return (entry & (1ull << 1u)) != 0u;
 	}
 	return false;
+}
+
+static inline uint64_t* iommu_pt_root(const struct hal_iommu_space_state* space);
+
+static bool iommu_pt_clean_table(const struct iommu_pt_format* format, uint64_t* table, unsigned level) {
+	if (level != 0u) {
+		for (size_t index = 0u; index < iommu_pt_entry_count(format); index++) {
+			uint64_t entry = table[index];
+			if (!iommu_pt_entry_present(format, entry) || iommu_pt_entry_leaf(format, entry, level)) continue;
+			if (!iommu_pt_clean_table(
+						format, (uint64_t*)iommu_pt_phys_to_virt(iommu_pt_decode_address(format, entry)), level - 1u))
+				return false;
+		}
+	}
+	return hal_cache_sync_for_device(table, (size_t)1u << iommu_pt_page_shift(format));
+}
+
+static bool iommu_pt_publish(const struct iommu_pt_format* format, const struct hal_iommu_space_state* space) {
+	uint64_t* root = iommu_pt_root(space);
+	if (format == NULL || root == NULL || format->levels == 0u ||
+			!iommu_pt_clean_table(format, root, format->levels - 1u))
+		return false;
+#if defined(PLATFORM_PC_AARCH64)
+	__asm__ volatile("dsb oshst" : : : "memory");
+#else
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+#endif
+	return true;
 }
 
 static inline uint64_t iommu_pt_table_entry(
@@ -242,6 +279,11 @@ bool iommu_pt_space_init(const struct iommu_pt_format* format, uintptr_t control
 			.levels = format->levels
 		}
 	};
+	if (!iommu_pt_publish(format, space)) {
+		(void)pmm_free(root);
+		*space = (struct hal_iommu_space_state){0};
+		return false;
+	}
 	return true;
 }
 
@@ -312,6 +354,7 @@ static inline bool iommu_pt_range_unmapped(
 
 struct iommu_pt_restore_context {
 	const struct iommu_pt_format* format;
+	struct hal_iommu_space_state* space;
 	iommu_pt_sync_fn sync;
 	void* sync_context;
 	uint32_t context_id;
@@ -322,11 +365,11 @@ static inline void iommu_pt_restore(uint64_t* slot, uint64_t previous, void* raw
 	if (context->format->kind == IOMMU_PT_ARM_STAGE2 && iommu_pt_entry_present(context->format, previous) &&
 			*slot != previous) {
 		*slot = 0u;
-		iommu_pt_publish();
+		if (!iommu_pt_publish(context->format, context->space)) hcf();
 		if (context->sync != NULL && !context->sync(context->sync_context, context->context_id, 0u, 0u, true)) hcf();
 	}
 	*slot = previous;
-	if (context->format->kind == IOMMU_PT_ARM_STAGE2) iommu_pt_publish();
+	if (context->format->kind == IOMMU_PT_ARM_STAGE2 && !iommu_pt_publish(context->format, context->space)) hcf();
 }
 
 static inline bool iommu_pt_walk(const struct iommu_pt_format* format, struct hal_iommu_space_state* space,
@@ -403,7 +446,9 @@ bool iommu_pt_map(const struct iommu_pt_format* format, struct hal_iommu_space_s
 	uint64_t end;
 	uint64_t io;
 	uintptr_t physical;
-	struct iommu_pt_restore_context restore = {format, sync, context, space == NULL ? 0u : space->table.context_id};
+	struct iommu_pt_restore_context restore = {
+		format, space, sync, context, space == NULL ? 0u : space->table.context_id
+	};
 	if (format == NULL || space == NULL || request == NULL || !iommu_pt_access_supported(format, request->access) ||
 			!iommu_pt_args(format, request->io_address, request->physical_address, request->size, true, &end) ||
 			!iommu_pt_range_unmapped(format, space, request->io_address, end))
@@ -421,7 +466,7 @@ bool iommu_pt_map(const struct iommu_pt_format* format, struct hal_iommu_space_s
 		io += leaf_size;
 		physical += leaf_size;
 	}
-	iommu_pt_publish();
+	if (!iommu_pt_publish(format, space)) hcf();
 	if (sync != NULL &&
 			!sync(context, space->table.context_id, request->io_address, request->size, transaction.hierarchy_changed))
 		hcf();
@@ -432,7 +477,7 @@ bool iommu_pt_map(const struct iommu_pt_format* format, struct hal_iommu_space_s
 rollback:
 	if (paging_transaction_empty(&transaction)) return false;
 	paging_transaction_rollback(&transaction, iommu_pt_restore, &restore);
-	iommu_pt_publish();
+	if (!iommu_pt_publish(format, space)) hcf();
 	if (sync != NULL && !sync(context, space->table.context_id, request->io_address, request->size, true)) hcf();
 	paging_transaction_abort(&transaction);
 	return false;
@@ -466,7 +511,7 @@ static inline bool iommu_pt_split_leaf(const struct iommu_pt_format* format, str
 	}
 	if (format->kind == IOMMU_PT_ARM_STAGE2) {
 		*slot = 0u;
-		iommu_pt_publish();
+		if (!iommu_pt_publish(format, space)) hcf();
 		if (sync != NULL && !sync(context,
 									space->table.context_id,
 									io_address & ~((uint64_t)iommu_pt_leaf_size(format, level) - 1u),
@@ -503,13 +548,13 @@ static inline bool iommu_pt_protect_range(const struct iommu_pt_format* format, 
 				if (!paging_transaction_record(transaction, slot, (struct pmm_extent){0})) return false;
 				if (format->kind == IOMMU_PT_ARM_STAGE2) {
 					*slot = 0u;
-					iommu_pt_publish();
+					if (!iommu_pt_publish(format, space)) hcf();
 					if (sync != NULL && !sync(context, space->table.context_id, start, (size_t)(next - start), true))
 						hcf();
 				}
 				*slot = new_entry;
 				if (format->kind == IOMMU_PT_ARM_STAGE2) {
-					iommu_pt_publish();
+					if (!iommu_pt_publish(format, space)) hcf();
 					if (sync != NULL && !sync(context, space->table.context_id, start, (size_t)(next - start), true))
 						hcf();
 				}
@@ -540,7 +585,9 @@ bool iommu_pt_protect(const struct iommu_pt_format* format, struct hal_iommu_spa
 	struct paging_transaction transaction = {0};
 	uint64_t end;
 	uint64_t* root;
-	struct iommu_pt_restore_context restore = {format, sync, context, space == NULL ? 0u : space->table.context_id};
+	struct iommu_pt_restore_context restore = {
+		format, space, sync, context, space == NULL ? 0u : space->table.context_id
+	};
 	bool changed = false;
 	if (format == NULL || space == NULL || !iommu_pt_access_supported(format, access) ||
 			!iommu_pt_args(format, io_address, 0u, size, false, &end) ||
@@ -560,7 +607,7 @@ bool iommu_pt_protect(const struct iommu_pt_format* format, struct hal_iommu_spa
 								&changed))
 		goto rollback;
 	if (changed) {
-		iommu_pt_publish();
+		if (!iommu_pt_publish(format, space)) hcf();
 		if (sync != NULL && !sync(context, space->table.context_id, io_address, size, transaction.hierarchy_changed))
 			hcf();
 	}
@@ -570,7 +617,7 @@ bool iommu_pt_protect(const struct iommu_pt_format* format, struct hal_iommu_spa
 rollback:
 	if (paging_transaction_empty(&transaction)) return false;
 	paging_transaction_rollback(&transaction, iommu_pt_restore, &restore);
-	iommu_pt_publish();
+	if (!iommu_pt_publish(format, space)) hcf();
 	if (sync != NULL && !sync(context, space->table.context_id, io_address, size, true)) hcf();
 	paging_transaction_abort(&transaction);
 	return false;
@@ -653,7 +700,9 @@ bool iommu_pt_unmap(const struct iommu_pt_format* format, struct hal_iommu_space
 	struct paging_transaction transaction = {0};
 	uint64_t end;
 	uint64_t* root;
-	struct iommu_pt_restore_context restore = {format, sync, context, space == NULL ? 0u : space->table.context_id};
+	struct iommu_pt_restore_context restore = {
+		format, space, sync, context, space == NULL ? 0u : space->table.context_id
+	};
 	if (format == NULL || space == NULL || !iommu_pt_args(format, io_address, 0u, size, false, &end) ||
 			!iommu_pt_range_mapped(format, space, io_address, end))
 		return false;
@@ -663,7 +712,7 @@ bool iommu_pt_unmap(const struct iommu_pt_format* format, struct hal_iommu_space
 					format, space, root, format->levels - 1u, io_address, end, &transaction, sync, context) ||
 			!iommu_pt_remove_range(format, space, root, format->levels - 1u, io_address, end, &transaction))
 		goto rollback;
-	iommu_pt_publish();
+	if (!iommu_pt_publish(format, space)) hcf();
 	if (sync != NULL && !sync(context, space->table.context_id, io_address, size, transaction.hierarchy_changed)) hcf();
 	paging_transaction_commit(&transaction);
 	space->table.mapped_size -= size;
@@ -672,7 +721,7 @@ bool iommu_pt_unmap(const struct iommu_pt_format* format, struct hal_iommu_space
 rollback:
 	if (paging_transaction_empty(&transaction)) return false;
 	paging_transaction_rollback(&transaction, iommu_pt_restore, &restore);
-	iommu_pt_publish();
+	if (!iommu_pt_publish(format, space)) hcf();
 	if (sync != NULL && !sync(context, space->table.context_id, io_address, size, true)) hcf();
 	paging_transaction_abort(&transaction);
 	return false;

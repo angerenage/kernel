@@ -626,6 +626,17 @@ test_suites = [
 		'suites': ['unit', 'platform'],
 	},
 	{
+		'name': 'iommu_page_table',
+		'sources': files(
+			'platform/iommu_page_table_test.c',
+			'dma/test_support.c',
+			'../platforms/iommu_page_table.c',
+			'../platforms/paging_transaction.c',
+		),
+		'link_with': core_test_lib,
+		'suites': ['unit', 'platform'],
+	},
+	{
 		'name': 'riscv64_paging_policy',
 		'sources': files('platform/riscv64/paging_policy_test.c'),
 		'link_with': base_test_lib,
