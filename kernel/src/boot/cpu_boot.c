@@ -7,18 +7,17 @@
 #include <hal/paging.h>
 #include <core/cpu.h>
 #include <core/sched.h>
-#include <core/spinlock.h>
 #include <kernel/cpu_boot.h>
 
 #define CPU_BOOT_MAX_COUNT 64u
 #define CPU_BOOT_STACK_SIZE 0x4000u
-#define CPU_AP_DISPATCH_RELAXATION_LIMIT 10000000u
-#define CPU_AP_START_TIMEOUT_MS 1000u
+#define CPU_AP_START_TIMEOUT_MS 5000u
 
 static struct cpu_init_info boot_cpu_init[CPU_BOOT_MAX_COUNT];
 static _Alignas(16) uint8_t ap_boot_stacks[CPU_BOOT_MAX_COUNT][CPU_BOOT_STACK_SIZE];
 static uint8_t cpu_current_ok[CPU_BOOT_MAX_COUNT];
 static uint8_t cpu_boot_stack_ok[CPU_BOOT_MAX_COUNT];
+static uint64_t cpu_boot_wait_ticks;
 
 static void kernel_cpu_mp_fail(struct cpu* cpu) {
 	if (cpu != NULL) (void)cpu_transition_state(cpu, CPU_STATE_STARTING, CPU_STATE_FAILED);
@@ -47,21 +46,27 @@ static void kernel_cpu_mp_entry(size_t cpu_index, void* arg) {
 	if (!hal_interrupts_init_local(cpu)) {
 		kernel_cpu_mp_fail(cpu);
 	}
-	irq_enable_local();
 	if (!sched_start_cpu(cpu)) {
 		kernel_cpu_mp_fail(cpu);
 	}
 	if (!cpu_transition_state(cpu, CPU_STATE_STARTING, CPU_STATE_ONLINE)) kernel_cpu_mp_fail(cpu);
+	irq_enable_local();
 	sched_enter_idle();
 }
 
-static bool kernel_cpu_wait_until_bound(struct cpu* cpu) {
-	for (size_t count = 0u; count < CPU_AP_DISPATCH_RELAXATION_LIMIT; count++) {
-		if (kernel_cpu_boot_current_pointer_ok(cpu)) return true;
-		if (cpu_state_get(cpu) != CPU_STATE_STARTING) return false;
-		spinlock_relax();
+static bool kernel_cpu_wait_until_online(struct cpu* cpu, uint64_t timeout_ticks) {
+	uint64_t start = __atomic_load_n(&cpu_boot_wait_ticks, __ATOMIC_ACQUIRE);
+	for (;;) {
+		enum cpu_state state = cpu_state_get(cpu);
+		if (state == CPU_STATE_ONLINE) return true;
+		if (state == CPU_STATE_FAILED || state == CPU_STATE_HALTED || state == CPU_STATE_PARKED) return false;
+		if (__atomic_load_n(&cpu_boot_wait_ticks, __ATOMIC_ACQUIRE) - start >= timeout_ticks) return false;
+		hal_cpu_park();
 	}
-	return false;
+}
+
+void kernel_cpu_boot_wait_tick(void) {
+	(void)__atomic_add_fetch(&cpu_boot_wait_ticks, 1u, __ATOMIC_RELEASE);
 }
 
 bool kernel_cpu_boot_init(uintptr_t boot_stack_base, uintptr_t boot_stack_top) {
@@ -99,7 +104,10 @@ void kernel_cpu_boot_bind_current(struct cpu* cpu) {
 	}
 }
 
-bool kernel_cpu_boot_start_aps(void) {
+bool kernel_cpu_boot_start_aps(uint32_t wait_frequency_hz) {
+	uint64_t timeout_ticks = ((uint64_t)wait_frequency_hz * CPU_AP_START_TIMEOUT_MS + 999u) / 1000u;
+	if (timeout_ticks == 0u) return false;
+	__atomic_store_n(&cpu_boot_wait_ticks, 0u, __ATOMIC_RELEASE);
 	for (size_t i = 0; i < cpu_count(); i++) {
 		struct cpu* cpu = cpu_by_index(i);
 
@@ -116,9 +124,7 @@ bool kernel_cpu_boot_start_aps(void) {
 			printf("kernel: AP cpu%zu launch failed, excluding it\n", cpu->index);
 			continue;
 		}
-
-		if (!kernel_cpu_wait_until_bound(cpu) ||
-				!cpu_wait_until_state(cpu, CPU_STATE_ONLINE, CPU_AP_START_TIMEOUT_MS)) {
+		if (!kernel_cpu_wait_until_online(cpu, timeout_ticks)) {
 			(void)cpu_transition_state(cpu, CPU_STATE_STARTING, CPU_STATE_FAILED);
 			if (cpu_state_get(cpu) == CPU_STATE_ONLINE) continue;
 			printf("kernel: AP cpu%zu failed to reach ONLINE (state=%u, bound=%u), excluding it\n",

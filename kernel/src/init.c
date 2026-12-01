@@ -209,6 +209,11 @@ static void kernel_run_selftests(void) {
 }
 #endif
 
+static void boot_ap_wait_tick(void* ctx) {
+	(void)ctx;
+	kernel_cpu_boot_wait_tick();
+}
+
 static void boot_clock_tick(void* ctx) {
 	(void)ctx;
 
@@ -341,12 +346,18 @@ void kernel_main(void) {
 		boot_fail("kernel: sched_init failed");
 	}
 	hal_clock_init();
-	if (!kernel_cpu_boot_start_aps()) {
-		boot_fail("kernel: kernel_cpu_boot_start_aps failed");
-	}
 	if (!sched_start_cpu(cpu_current())) {
 		boot_fail("kernel: sched_start_cpu failed for bootstrap processor");
 	}
+	bool ap_wait_clock_running = false;
+	if (boot_cpu_mp_supported() && cpu_count() > 1u) {
+		ap_wait_clock_running = hal_clock_start(KERNEL_TIMER_HZ, boot_ap_wait_tick, NULL);
+		if (!ap_wait_clock_running) boot_fail("kernel: AP wait clock unavailable");
+	}
+	if (!kernel_cpu_boot_start_aps(ap_wait_clock_running ? hal_clock_frequency() : KERNEL_TIMER_HZ)) {
+		boot_fail("kernel: kernel_cpu_boot_start_aps failed");
+	}
+	if (ap_wait_clock_running) hal_clock_stop();
 	if (boot_diagnostics_enabled)
 		printf("kernel: cpu topology %zu present, %zu online\n", cpu_count(), cpu_online_count());
 

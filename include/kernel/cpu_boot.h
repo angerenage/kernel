@@ -17,8 +17,11 @@ bool kernel_cpu_boot_init(uintptr_t boot_stack_base, uintptr_t boot_stack_top);
 /* Bind struct cpu to the running hardware thread and record whether cpu_current() resolves correctly afterward. */
 void kernel_cpu_boot_bind_current(struct cpu* cpu);
 
+/* Account one periodic wake used by the bounded AP startup handshake. */
+void kernel_cpu_boot_wait_tick(void);
+
 /* Start discovered application processors and exclude any that fail the bounded ONLINE handshake. */
-bool kernel_cpu_boot_start_aps(void);
+bool kernel_cpu_boot_start_aps(uint32_t wait_frequency_hz);
 
 /* Return whether a CPU successfully observed its own struct cpu pointer through the HAL CPU-local register. */
 bool kernel_cpu_boot_current_pointer_ok(const struct cpu* cpu);
