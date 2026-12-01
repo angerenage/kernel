@@ -125,6 +125,30 @@ Test(dma, explicit_source_resolution_obeys_firmware_source_limit) {
 	cr_assert(dma_source_valid(source));
 }
 
+Test(dma, reported_fault_quarantines_source_and_retains_diagnostic) {
+	dma_test_prepare();
+	cr_assert(dma_init());
+	dma_source_t source;
+	struct address_space* space;
+	struct dma_binding* binding;
+	cr_assert(dma_source_resolve(0x1000u, 5u, &source));
+	cr_assert(dma_address_space_create(source, &space));
+	cr_assert(dma_bind(source, space, &binding));
+	cr_assert(dma_fault_report(source, 0x12345000u, 7u, 2u));
+	cr_assert(dma_binding_is_faulted(binding));
+	cr_assert_not(dma_binding_quiesce(binding));
+	cr_assert_not(dma_unbind(binding));
+	struct dma_fault_info fault;
+	cr_assert(dma_fault_query((uint32_t)(source >> 32u), &fault));
+	cr_assert_eq(fault.source, source);
+	cr_assert_eq(fault.address, 0x12345000u);
+	cr_assert_eq(fault.reason, 7u);
+	cr_assert_eq(fault.flags, 2u);
+	cr_assert_eq(fault.sequence, 1u);
+	dma_binding_release(binding);
+	address_space_device_release(space);
+}
+
 Test(dma, pci_requesters_resolve_through_platform_routing) {
 	dma_test_prepare();
 	cr_assert(dma_init());

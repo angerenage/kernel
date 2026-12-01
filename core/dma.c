@@ -20,6 +20,7 @@ struct dma_binding {
 	struct hal_iommu_attachment_state attachment;
 	bool active;
 	bool quiesced;
+	bool faulted;
 	struct dma_binding* next;
 	uint32_t controller_index;
 };
@@ -42,6 +43,9 @@ struct dma_controller {
 	size_t free_context_capacity;
 	size_t live_context_count;
 	struct dma_binding* bindings;
+	struct dma_fault_info last_fault;
+	uint64_t fault_sequence;
+	bool fault_valid;
 	struct spinlock lock;
 };
 
@@ -592,6 +596,58 @@ bool dma_binding_is_quiesced(const struct dma_binding* binding) {
 	return quiesced;
 }
 
+bool dma_binding_is_faulted(const struct dma_binding* binding) {
+	struct dma_controller* controller;
+	bool faulted;
+	if (binding == NULL) return false;
+	controller = dma_controller_at_index(binding->controller_index);
+	if (controller == NULL) return false;
+	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
+	faulted = binding->active && binding->faulted;
+	spinlock_unlock_irqrestore(&controller->lock, state);
+	return faulted;
+}
+
+bool dma_fault_report(dma_source_t source, uint64_t address, uint64_t reason, uint64_t flags) {
+	uint32_t controller_index;
+	uint32_t local_source_id;
+	struct dma_controller* controller;
+	if (!dma_controller_decode_source(source, &controller_index, &local_source_id) ||
+			dma_controller_is_direct(controller_index))
+		return false;
+	controller = dma_controller_at_index(controller_index);
+	if (!dma_controller_is_initialized(controller) || !dma_controller_source_valid(controller, local_source_id))
+		return false;
+	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
+	struct dma_binding* binding = dma_binding_find(controller, source);
+	if (binding == NULL) {
+		spinlock_unlock_irqrestore(&controller->lock, state);
+		return false;
+	}
+	if (controller->fault_sequence == UINT64_MAX) hcf();
+	controller->last_fault = (struct dma_fault_info){
+		.source = source,
+		.address = address,
+		.reason = reason,
+		.flags = flags,
+		.sequence = ++controller->fault_sequence,
+	};
+	controller->fault_valid = true;
+	binding->faulted = true;
+	spinlock_unlock_irqrestore(&controller->lock, state);
+	return true;
+}
+
+bool dma_fault_query(uint32_t controller_index, struct dma_fault_info* out_fault) {
+	struct dma_controller* controller = dma_controller_at_index(controller_index);
+	if (!dma_controller_is_initialized(controller) || out_fault == NULL) return false;
+	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
+	bool valid = controller->fault_valid;
+	if (valid) *out_fault = controller->last_fault;
+	spinlock_unlock_irqrestore(&controller->lock, state);
+	return valid;
+}
+
 bool dma_bind(dma_source_t source, struct address_space* device_space, struct dma_binding** out_binding) {
 	uint32_t controller_index;
 	uint32_t local_source_id;
@@ -650,7 +706,7 @@ bool dma_binding_quiesce(struct dma_binding* binding) {
 	if (!dma_controller_is_initialized(controller)) return false;
 
 	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
-	if (!binding->active || binding->quiesced || binding->address_space == NULL) {
+	if (!binding->active || binding->quiesced || binding->faulted || binding->address_space == NULL) {
 		spinlock_unlock_irqrestore(&controller->lock, state);
 		return false;
 	}

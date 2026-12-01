@@ -9,6 +9,15 @@ struct address_space;
 struct mapping;
 struct dma_binding;
 
+/* Diagnostic retained for the most recently reported fault on a controller. */
+struct dma_fault_info {
+	dma_source_t source;
+	uint64_t address;
+	uint64_t reason;
+	uint64_t flags;
+	uint64_t sequence;
+};
+
 /* Reserved controller index used by identity-mapped DMA sources. */
 #define DMA_DIRECT_CONTROLLER_INDEX UINT32_MAX
 
@@ -70,3 +79,12 @@ bool dma_binding_is_active(const struct dma_binding* binding);
 
 /* Return whether an active DMA binding has been declared quiescent. */
 bool dma_binding_is_quiesced(const struct dma_binding* binding);
+
+/* Quarantine an attached source and retain its fault diagnostic. */
+bool dma_fault_report(dma_source_t source, uint64_t address, uint64_t reason, uint64_t flags);
+
+/* Return the most recently retained fault for one controller. */
+bool dma_fault_query(uint32_t controller_index, struct dma_fault_info* out_fault);
+
+/* Return whether a DMA binding was quarantined by a reported fault. */
+bool dma_binding_is_faulted(const struct dma_binding* binding);
