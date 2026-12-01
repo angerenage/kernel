@@ -15,6 +15,9 @@ struct dma_binding;
 /* Discover the available IOMMU controllers for DMA. */
 bool dma_init(void);
 
+/* Shut down unused IOMMU controllers and release the DMA registry. */
+bool dma_shutdown(void);
+
 /* Return whether DMA source management is available. */
 bool dma_available(void);
 

@@ -16,6 +16,8 @@ static bool kernel_selftest_iommu_kind_valid(enum hal_iommu_kind kind) {
 	case HAL_IOMMU_KIND_RISCV:
 	case HAL_IOMMU_KIND_LOONGARCH_V1:
 		return true;
+	case HAL_IOMMU_KIND_DIRECT:
+		return false;
 	}
 	return false;
 }

@@ -18,6 +18,7 @@ enum hal_iommu_kind {
 	HAL_IOMMU_KIND_ARM_SMMUV3,
 	HAL_IOMMU_KIND_RISCV,
 	HAL_IOMMU_KIND_LOONGARCH_V1,
+	HAL_IOMMU_KIND_DIRECT,
 };
 
 /* Result of resolving one PCI requester against a controller descriptor. */
@@ -237,6 +238,8 @@ static inline const char* hal_iommu_kind_string(enum hal_iommu_kind kind) {
 		return "RISC-V IOMMU";
 	case HAL_IOMMU_KIND_LOONGARCH_V1:
 		return "LoongArch IOMMUv1";
+	case HAL_IOMMU_KIND_DIRECT:
+		return "Direct DMA";
 	}
 	return "unknown";
 }

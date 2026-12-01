@@ -12,6 +12,8 @@
 
 #include <criterion/criterion.h>
 
+#include "../../core/dma_internal.h"
+
 extern void hal_iommu_mock_set_discovered_controllers(
 		const struct hal_iommu_controller_descriptor* descriptors, size_t count);
 extern void hal_iommu_mock_reset_discovered_controllers(void);
@@ -52,6 +54,30 @@ Test(dma, mock_iommu_check) {
 Test(dma, init) {
 	dma_test_prepare();
 	cr_assert(dma_init());
+}
+
+Test(dma, direct_controller_has_explicit_kind) {
+	dma_test_prepare();
+	cr_assert(dma_init());
+	const struct hal_iommu_info* info = dma_controller_info(DMA_DIRECT_CONTROLLER_INDEX);
+	cr_assert_not_null(info);
+	cr_assert_eq(info->kind, HAL_IOMMU_KIND_DIRECT);
+	cr_assert_str_eq(hal_iommu_kind_string(info->kind), "Direct DMA");
+}
+
+Test(dma, shutdown_requires_released_device_spaces_and_supports_reinitialization) {
+	dma_test_prepare();
+	cr_assert(dma_init());
+	dma_source_t source;
+	struct address_space* space;
+	cr_assert(dma_source_resolve(0x1000u, 5u, &source));
+	cr_assert(dma_address_space_create(source, &space));
+	cr_assert_not(dma_shutdown());
+	address_space_device_release(space);
+	cr_assert(dma_shutdown());
+	cr_assert_not(dma_available());
+	cr_assert(dma_init());
+	cr_assert(dma_available());
 }
 
 Test(dma, source_resolution_and_lazy_init) {

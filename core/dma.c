@@ -39,6 +39,7 @@ struct dma_controller {
 	uint32_t* free_context_ids;
 	size_t free_context_count;
 	size_t free_context_capacity;
+	size_t live_context_count;
 	struct dma_binding* bindings;
 	struct spinlock lock;
 };
@@ -192,6 +193,7 @@ bool dma_init(void) {
 	dma_direct_controller = (struct dma_controller){
 		.init_state = DMA_CONTROLLER_INITIALIZED,
 		.info = {
+			.kind = HAL_IOMMU_KIND_DIRECT,
 			.minimum_leaf_size = pmm->allocation_granule,
 			.leaf_size_mask = 1ull << size_shift(pmm->allocation_granule),
 			.io_address_bits = sizeof(uintptr_t) * 8u,
@@ -203,6 +205,40 @@ bool dma_init(void) {
 	spinlock_init_class(
 			&dma_direct_controller.lock, "dma_direct", SPINLOCK_ORDER_DMA_CONTROLLER, SPINLOCK_FLAG_IRQSAVE);
 	dma_initialized = true;
+	return true;
+}
+
+bool dma_shutdown(void) {
+	if (!dma_initialized) return false;
+
+	for (size_t index = 0u; index < dma_controller_count; index++) {
+		struct dma_controller* controller = &dma_controllers[index];
+		if (__atomic_load_n(&controller->init_state, __ATOMIC_ACQUIRE) == DMA_CONTROLLER_INITIALIZING) return false;
+		struct irq_state state = spinlock_lock_irqsave(&controller->lock);
+		bool busy = controller->bindings != NULL || controller->live_context_count != 0u;
+		spinlock_unlock_irqrestore(&controller->lock, state);
+		if (busy) return false;
+	}
+	{
+		struct irq_state state = spinlock_lock_irqsave(&dma_direct_controller.lock);
+		bool busy = dma_direct_controller.bindings != NULL;
+		spinlock_unlock_irqrestore(&dma_direct_controller.lock, state);
+		if (busy) return false;
+	}
+
+	for (size_t index = dma_controller_count; index != 0u; index--) {
+		struct dma_controller* controller = &dma_controllers[index - 1u];
+		if (dma_controller_is_initialized(controller)) {
+			hal_iommu_controller_deinit(&controller->hal);
+			if (controller->hal.initialized) hcf();
+		}
+		free(controller->free_context_ids);
+	}
+	free(dma_controllers);
+	dma_controllers = NULL;
+	dma_controller_count = 0u;
+	dma_direct_controller = (struct dma_controller){0};
+	dma_initialized = false;
 	return true;
 }
 
@@ -249,6 +285,10 @@ bool dma_controller_release_context(uint32_t controller_index, uint32_t context_
 		return false;
 	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
 	bool ret = dma_context_push(controller, context_id);
+	if (ret) {
+		if (controller->live_context_count == 0u) hcf();
+		controller->live_context_count--;
+	}
 	spinlock_unlock_irqrestore(&controller->lock, state);
 	return ret;
 }
@@ -263,6 +303,7 @@ static bool dma_controller_acquire_context(uint32_t controller_index, uint32_t* 
 		struct irq_state state = spinlock_lock_irqsave(&controller->lock);
 		if (controller->free_context_count != 0u) {
 			*out_context_id = controller->free_context_ids[--controller->free_context_count];
+			controller->live_context_count++;
 			spinlock_unlock_irqrestore(&controller->lock, state);
 			return true;
 		}
@@ -274,6 +315,7 @@ static bool dma_controller_acquire_context(uint32_t controller_index, uint32_t* 
 		required_capacity = (size_t)controller->next_context_id;
 		if (required_capacity <= controller->free_context_capacity) {
 			*out_context_id = (uint32_t)controller->next_context_id++;
+			controller->live_context_count++;
 			spinlock_unlock_irqrestore(&controller->lock, state);
 			return true;
 		}
