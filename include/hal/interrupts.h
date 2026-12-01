@@ -164,7 +164,7 @@ bool hal_interrupt_source_mask(struct hal_interrupt_source_state* state);
 /* Unmask an initialized source and update its state; failure must not leave an untracked live delivery. */
 bool hal_interrupt_source_unmask(struct hal_interrupt_source_state* state);
 
-/* Return true after release or if already inactive; a masking failure returns false and preserves the state. */
+/* Release a source in a masked platform baseline, or return true if it is already inactive. */
 bool hal_interrupt_source_deinit(struct hal_interrupt_source_state* state);
 
 /* One contiguous event range allocatable through a message-producing mechanism. */

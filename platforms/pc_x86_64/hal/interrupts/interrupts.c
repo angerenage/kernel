@@ -581,6 +581,7 @@ bool hal_interrupt_source_deinit(struct hal_interrupt_source_state* state) {
 	if (state == NULL) return false;
 	if (!state->initialized) return true;
 	if (!hal_interrupt_source_mask(state)) return false;
+	if (!state->uses_pic && !apic_reset_irq(state->ioapic_registers, state->ioapic_route)) return false;
 	state->initialized = false;
 	return true;
 }

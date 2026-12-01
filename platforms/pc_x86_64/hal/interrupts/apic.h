@@ -46,6 +46,9 @@ bool apic_route_ioapic_source(const struct hal_interrupt_source* source, unsigne
 /* Change the mask state of an I/O APIC ISA route. */
 bool apic_set_isa_irq_mask(uintptr_t registers, uint32_t route, bool masked);
 
+/* Leave an I/O APIC input masked with no vector, target, or electrical override. */
+bool apic_reset_irq(uintptr_t registers, uint32_t route);
+
 /* Signal end-of-interrupt to the local APIC. */
 void apic_send_eoi(void);
 

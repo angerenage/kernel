@@ -477,6 +477,17 @@ bool apic_set_isa_irq_mask(uintptr_t registers_address, uint32_t route, bool mas
 	return true;
 }
 
+bool apic_reset_irq(uintptr_t registers_address, uint32_t route) {
+	volatile uint8_t* registers = (volatile uint8_t*)registers_address;
+	if (!apic_active || registers == NULL || route >= 120u) return false;
+	struct irq_state irq = ioapic_lock_acquire();
+	uint8_t low_reg = (uint8_t)(X86_IOAPIC_REDIR_BASE + route * 2u);
+	ioapic_write(registers, (uint8_t)(low_reg + 1u), 0u);
+	ioapic_write(registers, low_reg, X86_IOAPIC_REDIR_MASK);
+	ioapic_lock_release(irq);
+	return true;
+}
+
 void apic_send_eoi(void) {
 	if (!apic_ipi_ready()) return;
 	lapic_write(X86_LAPIC_EOI_REG, 0u);

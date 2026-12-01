@@ -309,6 +309,7 @@ bool riscv64_plic_source_deinit(struct hal_interrupt_source_state* state) {
 	if (state == NULL) return false;
 	if (!state->initialized) return true;
 	if (!riscv64_plic_source_mask(state)) return false;
+	*plic_register(PLIC_PRIORITY_BASE + (uint64_t)state->source.number * 4u) = 0u;
 	state->initialized = false;
 	return true;
 }

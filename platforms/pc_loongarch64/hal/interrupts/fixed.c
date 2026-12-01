@@ -206,6 +206,14 @@ bool loongarch64_fixed_source_deinit(struct hal_interrupt_source_state* state) {
 	if (state == NULL) return false;
 	if (!state->initialized) return true;
 	if (!loongarch64_fixed_source_mask(state)) return false;
+	struct fixed_controller* controller = loongarch64_fixed_by_domain(state->source.domain);
+	struct hal_interrupt_delivery reset = {
+		.target = loongarch64_fixed_target,
+		.event = {.domain = 0u, .id = state->route},
+		.trigger = HAL_INTERRUPT_TRIGGER_LEVEL,
+		.polarity = HAL_INTERRUPT_POLARITY_HIGH
+	};
+	if (controller == NULL || !fixed_configure(controller, state->source.number, state->route, &reset)) return false;
 	state->initialized = false;
 	return true;
 }

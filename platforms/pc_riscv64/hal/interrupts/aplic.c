@@ -406,6 +406,7 @@ bool riscv64_aplic_source_deinit(struct hal_interrupt_source_state* state) {
 			(aplic.msi && !riscv64_imsic_set_enabled(state->target, state->route, false)))
 		return false;
 	aplic_write(APLIC_SOURCECFG_BASE + (state->source.number - 1u) * 4u, 0u);
+	aplic_write(APLIC_TARGET_BASE + (state->source.number - 1u) * 4u, 0u);
 	state->initialized = false;
 	return true;
 }

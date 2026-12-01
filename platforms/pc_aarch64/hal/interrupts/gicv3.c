@@ -499,6 +499,14 @@ bool aarch64_gicv3_source_deinit(struct hal_interrupt_source_state* state) {
 	if (state == NULL) return false;
 	if (!state->initialized) return true;
 	if (!aarch64_gicv3_source_mask(state)) return false;
+	uint32_t config_offset = GICD_ICFGR + (state->source.number / 16u) * 4u;
+	uint32_t edge = 1u << ((state->source.number % 16u) * 2u + 1u);
+	struct irq_state irq = spinlock_lock_irqsave(&gicv3_distributor_lock);
+	gicv3_write32(state->register_base + config_offset, gicv3_read32(state->register_base + config_offset) & ~edge);
+	spinlock_unlock_irqrestore(&gicv3_distributor_lock, irq);
+	gicv3_write8(state->register_base + GICD_IPRIORITYR + state->source.number, 0xffu);
+	if (state->source.number >= 32u) gicv3_write64(distributor_phys + GICD_IROUTER + state->source.number * 8u, 0u);
+	__asm__ volatile("dsb sy\n\tisb" : : : "memory");
 	state->initialized = false;
 	return true;
 }

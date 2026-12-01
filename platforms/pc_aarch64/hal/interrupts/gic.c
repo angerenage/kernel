@@ -485,6 +485,14 @@ bool hal_interrupt_source_deinit(struct hal_interrupt_source_state* state) {
 	if (state == NULL) return false;
 	if (!state->initialized) return true;
 	if (!hal_interrupt_source_mask(state)) return false;
+	uint32_t config_offset = AARCH64_GICD_ICFGR + (state->source.number / 16u) * 4u;
+	uint32_t trigger_bit = 1u << (((state->source.number % 16u) * 2u) + 1u);
+	struct irq_state irq = spinlock_lock_irqsave(&gic_distributor_lock);
+	mmio_write32(gicd_mmio, config_offset, mmio_read32(gicd_mmio, config_offset) & ~trigger_bit);
+	spinlock_unlock_irqrestore(&gic_distributor_lock, irq);
+	mmio_write8(gicd_mmio, AARCH64_GICD_IPRIORITYR + state->source.number, 0xffu);
+	if (state->source.number >= 32u) mmio_write8(gicd_mmio, AARCH64_GICD_ITARGETSR + state->source.number, 0u);
+	sync();
 	state->initialized = false;
 	return true;
 }
