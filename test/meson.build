@@ -643,6 +643,15 @@ test_suites = [
 		'suites': ['unit', 'platform'],
 	},
 	{
+		'name': 'riscv64_rimt',
+		'sources': files(
+			'platform/riscv64/rimt_test.c',
+			'../platforms/pc_riscv64/hal/iommu/rimt.c',
+		),
+		'link_with': base_test_lib,
+		'suites': ['unit', 'platform'],
+	},
+	{
 		'name': 'x86_64_paging_policy',
 		'sources': files('platform/x86_64/paging_policy_test.c'),
 		'link_with': base_test_lib,

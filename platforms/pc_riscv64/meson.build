@@ -31,6 +31,7 @@ platform_kernel_objects += [
 	files('hal/interrupts/imsic.c'),
 	files('hal/interrupts/plic.c'),
 	files('hal/iommu/iommu.c'),
+	files('hal/iommu/rimt.c'),
 	files('hal/iommu/riscv.c'),
 	files('hal/paging.c'),
 	files('hal/serial.c'),

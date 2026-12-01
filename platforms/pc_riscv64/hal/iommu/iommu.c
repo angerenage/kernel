@@ -7,6 +7,7 @@
 #include <hal/device_tree.h>
 #include <hal/iommu.h>
 
+#include "rimt.h"
 #include "riscv.h"
 
 static size_t dt_controllers(size_t target, uintptr_t* out_address) {
@@ -99,12 +100,25 @@ bool hal_iommu_controller_at(size_t index, struct hal_iommu_controller_descripto
 
 enum hal_iommu_pci_route_result hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor,
 		uint16_t segment, uint16_t requester_id, uint32_t* out_source_id) {
-	uint64_t controller_address;
-	uint32_t source_id;
+	uint64_t dt_controller_address;
+	uint64_t acpi_controller_address;
+	uint32_t dt_source_id;
+	uint32_t acpi_source_id;
 
 	if (descriptor == NULL || out_source_id == NULL) return HAL_IOMMU_PCI_ROUTING_FAILURE;
-	if (!dt_pci_iommu_route(segment, requester_id, &controller_address, &source_id))
-		return acpi_controllers(SIZE_MAX, NULL) == 0u ? HAL_IOMMU_PCI_NO_ROUTE : HAL_IOMMU_PCI_ROUTING_FAILURE;
+	bool dt_routed = dt_pci_iommu_route(segment, requester_id, &dt_controller_address, &dt_source_id);
+	const struct acpi_sdt_header* table = acpi_table_next("RIMT", NULL);
+	enum riscv_rimt_route_result acpi_result =
+			table == NULL
+	                ? RISCV_RIMT_NO_ROUTE
+	                : riscv_rimt_pci_route(table, segment, requester_id, &acpi_controller_address, &acpi_source_id);
+	if (acpi_result == RISCV_RIMT_FAILURE) return HAL_IOMMU_PCI_ROUTING_FAILURE;
+	if (dt_routed && acpi_result == RISCV_RIMT_MATCH &&
+			(dt_controller_address != acpi_controller_address || dt_source_id != acpi_source_id))
+		return HAL_IOMMU_PCI_ROUTING_FAILURE;
+	uint64_t controller_address = dt_routed ? dt_controller_address : acpi_controller_address;
+	uint32_t source_id = dt_routed ? dt_source_id : acpi_source_id;
+	if (!dt_routed && acpi_result != RISCV_RIMT_MATCH) return HAL_IOMMU_PCI_NO_ROUTE;
 	if (controller_address != descriptor->register_address) return HAL_IOMMU_PCI_OTHER_CONTROLLER;
 	*out_source_id = source_id;
 	return HAL_IOMMU_PCI_MATCH;
