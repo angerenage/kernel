@@ -9,6 +9,7 @@
 #include <core/pmm.h>
 
 #include "../../../iommu_page_table.h"
+#include "amd_policy.h"
 
 #define AMD_IOMMU_DEVICE_TABLE_SIZE ((size_t)65536u * 32u)
 #define AMD_IOMMU_COMMAND_BUFFER_SIZE ((size_t)8192u)
@@ -210,6 +211,13 @@ bool x86_amd_iommu_controller_init(struct hal_iommu_controller_state* controller
 		.extended_capabilities = 0u
 	};
 	controller->extended_capabilities = amd_read64(controller, AMD_IOMMU_REG_EXTENDED_FEATURES);
+	uint8_t host_levels;
+	if (!x86_amd_iommu_host_levels(controller->extended_capabilities, &host_levels) || host_levels < 4u) {
+		(void)pmm_free(commands);
+		(void)pmm_free(devices);
+		return false;
+	}
+	controller->page_table_levels = 4u;
 	controller->control = amd_read64(controller, AMD_IOMMU_REG_CONTROL);
 	controller->control &= ~(AMD_IOMMU_CONTROL_ENABLE | AMD_IOMMU_CONTROL_COMMAND_BUFFER | AMD_IOMMU_CONTROL_COHERENT);
 	if ((descriptor->firmware_flags & (1u << 5u)) != 0u) controller->control |= AMD_IOMMU_CONTROL_COHERENT;
