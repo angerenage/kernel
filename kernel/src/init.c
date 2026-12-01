@@ -185,6 +185,7 @@ static void kernel_run_selftests(void) {
 	struct kthread* worker = NULL;
 	struct cpu* cpu = cpu_current();
 	enum kthread_spawn_result result;
+	thread_exit_code_t exit_code;
 
 	result = kthread_spawn_on_cpu(&worker, "selftest/runner", kernel_selftest_runner_entry, NULL, cpu);
 	if (result != KTHREAD_SPAWN_OK) {
@@ -200,12 +201,16 @@ static void kernel_run_selftests(void) {
 		sched_yield();
 	}
 
-	if (worker->thread.exit_code != 0u) {
+	if (!kthread_join(worker, &exit_code)) {
+		boot_fail("kernel: selftest runner join failed");
+	}
+	if (exit_code != 0u) {
 		boot_fail("kernel: selftest runner exited with failure");
 	}
 	if (!kthread_destroy(worker)) {
 		boot_fail("kernel: selftest runner reclaim failed");
 	}
+	printf("selftest: runner reclaimed\n");
 }
 #endif
 

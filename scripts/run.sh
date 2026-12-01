@@ -19,7 +19,8 @@ Modes:
   Default mode         Launch QEMU. Requires --arch <arch> or --all.
   --test, -t           Run Meson tests for the current machine architecture.
   --kernel-selftest    Boot QEMU, watch serial output, and exit non-interactively
-                       based on in-kernel selftest PASS/FAIL markers.
+                       after the tests pass and their runner is reclaimed, or
+                       immediately when an in-kernel failure is reported.
                        To limit the run to one suite, build the image first with
                        scripts/build.sh --kernel-selftests-suite <name>.
 
@@ -273,7 +274,8 @@ run_kernel_selftests() {
 
 	deadline=$((SECONDS + timeout_seconds))
 	while :; do
-		if [[ -f "$log_file" ]] && grep -Fq "selftest: result: PASS" "$log_file"; then
+		if [[ -f "$log_file" ]] && grep -Fq "selftest: result: PASS" "$log_file" \
+				&& grep -Fq "selftest: runner reclaimed" "$log_file"; then
 			outcome="pass"
 			break
 		fi
