@@ -44,6 +44,7 @@ struct hal_iommu_info {
 struct hal_iommu_controller_descriptor {
 	enum hal_iommu_kind kind;
 	uintptr_t register_address;
+	uint32_t source_count_limit;
 #if defined(PLATFORM_PC_X86_64)
 	uint8_t firmware_flags;
 	uint8_t firmware_io_address_bits;

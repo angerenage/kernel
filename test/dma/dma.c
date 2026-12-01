@@ -101,6 +101,30 @@ Test(dma, source_resolution_and_lazy_init) {
 	address_space_device_release(space);
 }
 
+Test(dma, explicit_source_resolution_obeys_firmware_source_limit) {
+	dma_test_prepare();
+	struct hal_iommu_controller_descriptor descriptor = {
+		.kind = HAL_IOMMU_KIND_LOONGARCH_V1,
+		.register_address = 0x3000u,
+		.source_count_limit = 4u,
+		.mock_info = {
+			.minimum_leaf_size = 4096u,
+			.leaf_size_mask = 1ull << 12u,
+			.io_address_bits = 39u,
+			.physical_address_bits = 48u,
+			.context_id_bits = 4u,
+			.source_id_bits = 16u,
+		},
+	};
+	hal_iommu_mock_set_discovered_controllers(&descriptor, 1u);
+	cr_assert(dma_init());
+	dma_source_t source = UINT64_C(0x123456789abcdef0);
+	cr_assert_not(dma_source_resolve(0x3000u, 4u, &source));
+	cr_assert_eq(source, UINT64_C(0x123456789abcdef0));
+	cr_assert(dma_source_resolve(0x3000u, 3u, &source));
+	cr_assert(dma_source_valid(source));
+}
+
 Test(dma, pci_requesters_resolve_through_platform_routing) {
 	dma_test_prepare();
 	cr_assert(dma_init());

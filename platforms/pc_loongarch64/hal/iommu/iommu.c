@@ -44,6 +44,7 @@ static size_t loongarch_iommu_controllers(size_t target, struct hal_iommu_contro
 				memcpy(&out_descriptor->device_id, cursor + 24u, sizeof(uint32_t));
 				memcpy(&out_descriptor->register_size, cursor + 36u, sizeof(uint32_t));
 				memcpy(&out_descriptor->maximum_device_count, cursor + 52u, sizeof(uint32_t));
+				out_descriptor->source_count_limit = out_descriptor->maximum_device_count;
 				out_descriptor->register_address = (uintptr_t)address;
 			}
 			if (usable) count++;

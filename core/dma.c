@@ -266,6 +266,13 @@ static bool dma_controller_decode_source(
 	return *out_controller_index == DMA_DIRECT_CONTROLLER_INDEX || *out_controller_index < dma_controller_count;
 }
 
+static bool dma_controller_source_valid(const struct dma_controller* controller, uint32_t local_source_id) {
+	return controller != NULL &&
+	       (controller->descriptor.source_count_limit == 0u ||
+				   local_source_id < controller->descriptor.source_count_limit) &&
+	       (controller->info.source_id_bits == 32u || local_source_id < (1u << controller->info.source_id_bits));
+}
+
 const struct hal_iommu_info* dma_controller_info(uint32_t controller_index) {
 	struct dma_controller* controller = dma_controller_at_index(controller_index);
 	return dma_controller_is_initialized(controller) ? &controller->info : NULL;
@@ -419,6 +426,9 @@ bool dma_source_resolve(uint64_t controller_register_address, uint32_t local_sou
 	if (!dma_initialized || out_source == NULL || controller_register_address == 0u ||
 			!dma_controller_from_register_address(controller_register_address, &controller_index))
 		return false;
+	if (dma_controllers[controller_index].descriptor.source_count_limit != 0u &&
+			local_source_id >= dma_controllers[controller_index].descriptor.source_count_limit)
+		return false;
 	*out_source = ((dma_source_t)controller_index << 32u) | local_source_id;
 	return true;
 }
@@ -465,7 +475,7 @@ bool dma_source_valid(dma_source_t source) {
 	if (dma_controller_is_direct(controller_index)) return true;
 	controller = dma_controller_at_index(controller_index);
 	if (controller == NULL || !dma_controller_initialize(controller)) return false;
-	return controller->info.source_id_bits == 32u || local_source_id < (1u << controller->info.source_id_bits);
+	return dma_controller_source_valid(controller, local_source_id);
 }
 
 bool dma_address_space_create(dma_source_t compatibility_source, struct address_space** out_space) {
@@ -481,8 +491,7 @@ bool dma_address_space_create(dma_source_t compatibility_source, struct address_
 		return false;
 	controller = dma_controller_at_index(controller_index);
 	if (controller == NULL || !dma_controller_initialize(controller)) return false;
-	if (controller->info.source_id_bits < 32u && local_source_id >= (1u << controller->info.source_id_bits))
-		return false;
+	if (!dma_controller_source_valid(controller, local_source_id)) return false;
 	bool direct = dma_controller_is_direct(controller_index);
 	context_id = 0u;
 	if (!direct && !dma_controller_acquire_context(controller_index, &context_id)) return false;
@@ -595,7 +604,7 @@ bool dma_bind(dma_source_t source, struct address_space* device_space, struct dm
 	controller = dma_controller_at_index(controller_index);
 	if (!dma_controller_is_initialized(controller) ||
 			device_space->backend.device.controller_index != controller_index ||
-			(controller->info.source_id_bits < 32u && local_source_id >= (1u << controller->info.source_id_bits)))
+			!dma_controller_source_valid(controller, local_source_id))
 		return false;
 
 	/* Binding metadata allocation may grow the kernel heap and must happen outside the controller lock. */
