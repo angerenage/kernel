@@ -386,6 +386,7 @@ static bool gicv2_source_init(struct hal_interrupt_source_state* state, const st
 	uint32_t bank;
 	uint32_t bit;
 	uint32_t group;
+	bool edge_triggered;
 	struct hal_interrupt_source_info info;
 
 	if (state == NULL || state->initialized || source == NULL || delivery == NULL || delivery->target == NULL ||
@@ -416,14 +417,15 @@ static bool gicv2_source_init(struct hal_interrupt_source_state* state, const st
 	group = mmio_read32(gicd_mmio, AARCH64_GICD_IGROUPR0 + bank * 4u);
 	group = gic_kernel_group(group, bit);
 	mmio_write32(gicd_mmio, AARCH64_GICD_IGROUPR0 + bank * 4u, group);
+	uint32_t config_offset = AARCH64_GICD_ICFGR + (source->number / 16u) * 4u;
+	uint32_t trigger_bit = 1u << (((source->number % 16u) * 2u) + 1u);
+	uint32_t config = mmio_read32(gicd_mmio, config_offset);
 	if (delivery->trigger != HAL_INTERRUPT_TRIGGER_FIRMWARE) {
-		uint32_t config_offset = AARCH64_GICD_ICFGR + (source->number / 16u) * 4u;
-		uint32_t trigger_bit = 1u << (((source->number % 16u) * 2u) + 1u);
-		uint32_t config = mmio_read32(gicd_mmio, config_offset);
 		if (delivery->trigger == HAL_INTERRUPT_TRIGGER_EDGE) config |= trigger_bit;
 		else config &= ~trigger_bit;
 		mmio_write32(gicd_mmio, config_offset, config);
 	}
+	edge_triggered = (config & trigger_bit) != 0u;
 	spinlock_unlock_irqrestore(&gic_distributor_lock, irq);
 	mmio_write8(gicd_mmio, AARCH64_GICD_IPRIORITYR + source->number, 0x80u);
 	if (source->number >= 32u) mmio_write8(gicd_mmio, AARCH64_GICD_ITARGETSR + source->number, target_mask);
@@ -433,7 +435,7 @@ static bool gicv2_source_init(struct hal_interrupt_source_state* state, const st
 		.target_index = delivery->target->index,
 		.initialized = true,
 		.masked = true,
-		.edge_triggered = delivery->trigger == HAL_INTERRUPT_TRIGGER_EDGE
+		.edge_triggered = edge_triggered
 	};
 	return true;
 }

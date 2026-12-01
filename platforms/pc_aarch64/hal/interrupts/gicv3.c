@@ -407,6 +407,7 @@ static bool gicv3_source_init(struct hal_interrupt_source_state* state, const st
 		const struct hal_interrupt_delivery* delivery, bool local) {
 	struct hal_interrupt_source_info info;
 	uintptr_t base;
+	bool edge_triggered;
 	if (state == NULL || state->initialized || delivery == NULL || delivery->target == NULL ||
 			!aarch64_gicv3_init_global() || delivery->polarity > HAL_INTERRUPT_POLARITY_HIGH ||
 			delivery->trigger > HAL_INTERRUPT_TRIGGER_LEVEL)
@@ -432,10 +433,9 @@ static bool gicv3_source_init(struct hal_interrupt_source_state* state, const st
 			!gicv3_map(base + GICD_IPRIORITYR + source->number))
 		return false;
 	uint32_t group_offset = GICD_IGROUPR + (source->number / 32u) * 4u;
-	if (source->number >= 32u && delivery->trigger != HAL_INTERRUPT_TRIGGER_FIRMWARE) {
-		uint32_t config_offset = GICD_ICFGR + (source->number / 16u) * 4u;
-		if (!gicv3_map(distributor_phys + config_offset)) return false;
-	}
+	uint32_t config_offset = GICD_ICFGR + (source->number / 16u) * 4u;
+	uintptr_t config_base = source->number < 32u ? base : distributor_phys;
+	if (!gicv3_map(config_base + config_offset)) return false;
 	if (source->number >= 32u) {
 		uint32_t route_offset = GICD_IROUTER + source->number * 8u;
 		if (!gicv3_map(distributor_phys + route_offset)) return false;
@@ -443,16 +443,14 @@ static bool gicv3_source_init(struct hal_interrupt_source_state* state, const st
 	if (!gicv3_set_enabled(base, source->number, false)) return false;
 	struct irq_state irq = spinlock_lock_irqsave(&gicv3_distributor_lock);
 	gicv3_write32(base + group_offset, gicv3_read32(base + group_offset) | (1u << (source->number % 32u)));
-	if (source->number >= 32u) {
-		if (delivery->trigger != HAL_INTERRUPT_TRIGGER_FIRMWARE) {
-			uint32_t config_offset = GICD_ICFGR + (source->number / 16u) * 4u;
-			uint32_t config = gicv3_read32(distributor_phys + config_offset);
-			uint32_t edge = 1u << ((source->number % 16u) * 2u + 1u);
-			if (delivery->trigger == HAL_INTERRUPT_TRIGGER_EDGE) config |= edge;
-			else config &= ~edge;
-			gicv3_write32(distributor_phys + config_offset, config);
-		}
+	uint32_t config = gicv3_read32(config_base + config_offset);
+	uint32_t edge = 1u << ((source->number % 16u) * 2u + 1u);
+	if (delivery->trigger != HAL_INTERRUPT_TRIGGER_FIRMWARE) {
+		if (delivery->trigger == HAL_INTERRUPT_TRIGGER_EDGE) config |= edge;
+		else config &= ~edge;
+		gicv3_write32(config_base + config_offset, config);
 	}
+	edge_triggered = (config & edge) != 0u;
 	spinlock_unlock_irqrestore(&gicv3_distributor_lock, irq);
 	gicv3_write8(base + GICD_IPRIORITYR + source->number, 0x80u);
 	if (source->number >= 32u) {
@@ -462,11 +460,7 @@ static bool gicv3_source_init(struct hal_interrupt_source_state* state, const st
 	}
 	__asm__ volatile("dsb sy\n\tisb" : : : "memory");
 	*state = (struct hal_interrupt_source_state){
-		.source = *source,
-		.register_base = base,
-		.initialized = true,
-		.masked = true,
-		.edge_triggered = delivery->trigger == HAL_INTERRUPT_TRIGGER_EDGE
+		.source = *source, .register_base = base, .initialized = true, .masked = true, .edge_triggered = edge_triggered
 	};
 	return true;
 }
