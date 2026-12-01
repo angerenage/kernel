@@ -285,6 +285,29 @@ Test(interrupt_core, source_identity_configuration_and_signal_lifecycle) {
 	interrupt_release(interrupt);
 }
 
+Test(interrupt_core, level_mask_failure_quarantines_dispatch_route) {
+	struct signal* signal;
+	struct interrupt* interrupt;
+
+	cpu_bind_current(&interrupt_test_cpu);
+	ipc_test_init_heap();
+	cr_assert(interrupt_init());
+	signal = signal_create();
+	cr_assert_not_null(signal);
+	interrupt = interrupt_test_bind_source(signal, 19u);
+
+	hal_interrupt_mock_set_mask_failure(true);
+	cr_assert_not(interrupt_handle_event((struct hal_interrupt_event){.domain = 0u, .id = 19u}));
+	cr_assert_not(signal_has_value(signal));
+	cr_assert_not(interrupt_handle_event((struct hal_interrupt_event){.domain = 0u, .id = 19u}));
+	hal_interrupt_mock_set_mask_failure(false);
+
+	cr_assert_eq(interrupt_unbind(interrupt), INTERRUPT_OK);
+	cr_assert_eq(signal_destroy(signal), SIGNAL_OK);
+	cr_assert_eq(interrupt_destroy(interrupt), INTERRUPT_OK);
+	interrupt_release(interrupt);
+}
+
 Test(interrupt_core, late_signal_destroy_rollback_restores_interrupt_binding) {
 	struct interrupt_info info;
 	struct interrupt* interrupt;

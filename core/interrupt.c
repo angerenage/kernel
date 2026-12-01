@@ -24,6 +24,7 @@ struct interrupt {
 	bool bound;
 	bool pending;
 	bool retriggered;
+	bool route_failed;
 	bool message_quiesced;
 	bool destroying;
 	struct interrupt_quarantine* quarantine;
@@ -431,7 +432,7 @@ enum interrupt_result interrupt_bind(struct interrupt* interrupt, struct signal*
 	}
 	table_state = spinlock_lock_irqsave(&interrupt_table_lock);
 	state = spinlock_lock_irqsave(&interrupt->lock);
-	if (interrupt->destroying || interrupt->message_quiesced || interrupt->bound) {
+	if (interrupt->destroying || interrupt->route_failed || interrupt->message_quiesced || interrupt->bound) {
 		already_bound = interrupt->bound;
 		spinlock_unlock_irqrestore(&interrupt->lock, state);
 		spinlock_unlock_irqrestore(&interrupt_table_lock, table_state);
@@ -654,6 +655,10 @@ bool interrupt_handle_event(struct hal_interrupt_event event) {
 	}
 	spinlock_lock(&interrupt->lock);
 	spinlock_unlock_irqrestore(&interrupt_table_lock, table_state);
+	if (interrupt->route_failed) {
+		spinlock_unlock(&interrupt->lock);
+		return false;
+	}
 	if (interrupt->destroying || !interrupt->bound) {
 		spinlock_unlock(&interrupt->lock);
 		return true;
@@ -665,8 +670,9 @@ bool interrupt_handle_event(struct hal_interrupt_event event) {
 			return true;
 		}
 		if (!interrupt->source_state.edge_triggered && !hal_interrupt_source_mask(&interrupt->source_state)) {
+			interrupt->route_failed = true;
 			spinlock_unlock(&interrupt->lock);
-			return true;
+			return false;
 		}
 		interrupt->pending = true;
 	}
