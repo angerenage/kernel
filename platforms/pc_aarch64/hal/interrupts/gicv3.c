@@ -428,8 +428,7 @@ static bool gicv3_source_init(struct hal_interrupt_source_state* state, const st
 		base = redist + GICR_SGI_BASE;
 	}
 	else base = distributor_phys;
-	if (!gicv3_set_enabled(base, source->number, false) ||
-			!gicv3_map(base + GICD_IGROUPR + (source->number / 32u) * 4u) ||
+	if (!gicv3_map(base + GICD_IGROUPR + (source->number / 32u) * 4u) ||
 			!gicv3_map(base + GICD_IPRIORITYR + source->number))
 		return false;
 	uint32_t group_offset = GICD_IGROUPR + (source->number / 32u) * 4u;
@@ -437,6 +436,11 @@ static bool gicv3_source_init(struct hal_interrupt_source_state* state, const st
 		uint32_t config_offset = GICD_ICFGR + (source->number / 16u) * 4u;
 		if (!gicv3_map(distributor_phys + config_offset)) return false;
 	}
+	if (source->number >= 32u) {
+		uint32_t route_offset = GICD_IROUTER + source->number * 8u;
+		if (!gicv3_map(distributor_phys + route_offset)) return false;
+	}
+	if (!gicv3_set_enabled(base, source->number, false)) return false;
 	struct irq_state irq = spinlock_lock_irqsave(&gicv3_distributor_lock);
 	gicv3_write32(base + group_offset, gicv3_read32(base + group_offset) | (1u << (source->number % 32u)));
 	if (source->number >= 32u) {
@@ -453,7 +457,6 @@ static bool gicv3_source_init(struct hal_interrupt_source_state* state, const st
 	gicv3_write8(base + GICD_IPRIORITYR + source->number, 0x80u);
 	if (source->number >= 32u) {
 		uint32_t route_offset = GICD_IROUTER + source->number * 8u;
-		if (!gicv3_map(distributor_phys + route_offset)) return false;
 		uint64_t route = delivery->target->arch_id & 0x000000ff00ffffffull;
 		gicv3_write64(distributor_phys + route_offset, route);
 	}

@@ -221,6 +221,12 @@ static bool plic_set_source_enabled(uint32_t context, uint32_t source, bool enab
 	return true;
 }
 
+static bool plic_source_enable_register_valid(uint32_t context, uint32_t source) {
+	if (!__atomic_load_n(&plic.ready, __ATOMIC_ACQUIRE) || source == 0u || source > plic.ndev) return false;
+	uint64_t offset = PLIC_ENABLE_BASE + (uint64_t)context * PLIC_ENABLE_STRIDE + (source / 32u) * 4u;
+	return offset <= plic.size && plic.size - offset >= 4u;
+}
+
 bool riscv64_plic_source_domain_at(struct hal_interrupt_source_domain_info* out_domain) {
 	if (out_domain == NULL || !plic_probe()) return false;
 	*out_domain =
@@ -266,9 +272,10 @@ bool riscv64_plic_source_init(struct hal_interrupt_source_state* state, const st
 			!riscv64_plic_source_target_supported(source, delivery->target) ||
 			!plic_context_for_cpu(delivery->target, &context))
 		return false;
-	for (size_t index = 0u; index < plic.context_count; index++) {
-		if (!plic_set_source_enabled(plic.contexts[index].number, source->number, false)) return false;
-	}
+	for (size_t index = 0u; index < plic.context_count; index++)
+		if (!plic_source_enable_register_valid(plic.contexts[index].number, source->number)) return false;
+	for (size_t index = 0u; index < plic.context_count; index++)
+		(void)plic_set_source_enabled(plic.contexts[index].number, source->number, false);
 	*plic_register(PLIC_PRIORITY_BASE + (uint64_t)source->number * 4u) = 1u;
 	if (*plic_register(PLIC_PRIORITY_BASE + (uint64_t)source->number * 4u) == 0u) {
 		*plic_register(PLIC_PRIORITY_BASE + (uint64_t)source->number * 4u) = 1u;

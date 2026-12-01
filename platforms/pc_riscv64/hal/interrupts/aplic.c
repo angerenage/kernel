@@ -351,7 +351,10 @@ bool riscv64_aplic_source_init(struct hal_interrupt_source_state* state, const s
 			delivery->polarity > HAL_INTERRUPT_POLARITY_LOW)
 		return false;
 	uint32_t config_offset = APLIC_SOURCECFG_BASE + (source->number - 1u) * 4u;
-	if ((aplic_read(config_offset) & APLIC_SOURCECFG_DELEGATED) != 0u) return false;
+	uint32_t previous_config = aplic_read(config_offset);
+	if ((previous_config & APLIC_SOURCECFG_DELEGATED) != 0u) return false;
+	uint32_t target_offset = APLIC_TARGET_BASE + (source->number - 1u) * 4u;
+	uint32_t previous_target = aplic_read(target_offset);
 	aplic_write(APLIC_CLRIENUM, source->number);
 	uint32_t mode;
 	if (delivery->trigger == HAL_INTERRUPT_TRIGGER_EDGE)
@@ -361,10 +364,10 @@ bool riscv64_aplic_source_init(struct hal_interrupt_source_state* state, const s
 		mode = delivery->polarity == HAL_INTERRUPT_POLARITY_HIGH ? APLIC_SOURCECFG_LEVEL_HIGH
 		                                                         : APLIC_SOURCECFG_LEVEL_LOW;
 	aplic_write(config_offset, mode);
-	aplic_write(APLIC_TARGET_BASE + (source->number - 1u) * 4u,
-			(hart_index << 18u) | (aplic.msi ? delivery->event.id : 1u));
+	aplic_write(target_offset, (hart_index << 18u) | (aplic.msi ? delivery->event.id : 1u));
 	if (aplic.msi && !riscv64_imsic_set_enabled(delivery->target, delivery->event.id, true)) {
-		aplic_write(config_offset, 0u);
+		aplic_write(target_offset, previous_target);
+		aplic_write(config_offset, previous_config);
 		return false;
 	}
 	*state = (struct hal_interrupt_source_state){
