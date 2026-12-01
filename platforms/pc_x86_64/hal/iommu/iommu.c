@@ -85,14 +85,17 @@ static size_t table_units(const struct acpi_sdt_header* table, size_t table_pref
 	return count;
 }
 
-bool hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor, uint16_t segment,
-		uint16_t requester_id, uint32_t* out_source_id) {
-	if (descriptor == NULL || out_source_id == NULL || descriptor->firmware_segment != segment) return false;
+enum hal_iommu_pci_route_result hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor,
+		uint16_t segment, uint16_t requester_id, uint32_t* out_source_id) {
+	if (descriptor == NULL || out_source_id == NULL) return HAL_IOMMU_PCI_ROUTING_FAILURE;
+	if (descriptor->firmware_segment != segment) return HAL_IOMMU_PCI_NO_ROUTE;
 	/* A VT-d include-all DRHD or a sole-segment AMD IVHD owns requester IDs directly. */
-	if (descriptor->kind == HAL_IOMMU_KIND_INTEL_VTD && (descriptor->firmware_flags & 1u) == 0u) return false;
-	if (descriptor->kind != HAL_IOMMU_KIND_INTEL_VTD && descriptor->kind != HAL_IOMMU_KIND_AMD) return false;
+	if (descriptor->kind == HAL_IOMMU_KIND_INTEL_VTD && (descriptor->firmware_flags & 1u) == 0u)
+		return HAL_IOMMU_PCI_ROUTING_FAILURE;
+	if (descriptor->kind != HAL_IOMMU_KIND_INTEL_VTD && descriptor->kind != HAL_IOMMU_KIND_AMD)
+		return HAL_IOMMU_PCI_ROUTING_FAILURE;
 	*out_source_id = requester_id;
-	return true;
+	return HAL_IOMMU_PCI_MATCH;
 }
 
 size_t hal_iommu_controller_count(void) {

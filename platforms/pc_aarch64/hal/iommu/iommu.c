@@ -96,8 +96,8 @@ bool hal_iommu_controller_at(size_t index, struct hal_iommu_controller_descripto
 	return true;
 }
 
-bool hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor, uint16_t segment,
-		uint16_t requester_id, uint32_t* out_source_id) {
+enum hal_iommu_pci_route_result hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor,
+		uint16_t segment, uint16_t requester_id, uint32_t* out_source_id) {
 	uint64_t dt_controller_address;
 	uint64_t acpi_controller_address;
 	uint32_t dt_source_id;
@@ -105,22 +105,22 @@ bool hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descript
 	bool dt_routed;
 	bool acpi_routed;
 
-	if (descriptor == NULL || out_source_id == NULL) return false;
+	if (descriptor == NULL || out_source_id == NULL) return HAL_IOMMU_PCI_ROUTING_FAILURE;
 	dt_routed = dt_pci_iommu_route(segment, requester_id, &dt_controller_address, &dt_source_id);
 	acpi_routed = aarch64_iort_pci_route(segment, requester_id, &acpi_controller_address, &acpi_source_id);
 	if (dt_routed && acpi_routed &&
 			(dt_controller_address != acpi_controller_address || dt_source_id != acpi_source_id))
-		return false;
+		return HAL_IOMMU_PCI_ROUTING_FAILURE;
 	if (dt_routed) {
-		if (dt_controller_address != descriptor->register_address) return false;
+		if (dt_controller_address != descriptor->register_address) return HAL_IOMMU_PCI_OTHER_CONTROLLER;
 		*out_source_id = dt_source_id;
 	}
 	else if (acpi_routed) {
-		if (acpi_controller_address != descriptor->register_address) return false;
+		if (acpi_controller_address != descriptor->register_address) return HAL_IOMMU_PCI_OTHER_CONTROLLER;
 		*out_source_id = acpi_source_id;
 	}
-	else return false;
-	return true;
+	else return HAL_IOMMU_PCI_NO_ROUTE;
+	return HAL_IOMMU_PCI_MATCH;
 }
 
 bool hal_iommu_controller_init(struct hal_iommu_controller_state* controller,

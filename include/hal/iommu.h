@@ -20,6 +20,14 @@ enum hal_iommu_kind {
 	HAL_IOMMU_KIND_LOONGARCH_V1,
 };
 
+/* Result of resolving one PCI requester against a controller descriptor. */
+enum hal_iommu_pci_route_result {
+	HAL_IOMMU_PCI_NO_ROUTE = 0,
+	HAL_IOMMU_PCI_MATCH,
+	HAL_IOMMU_PCI_OTHER_CONTROLLER,
+	HAL_IOMMU_PCI_ROUTING_FAILURE,
+};
+
 /* Immutable translation geometry of one initialized IOMMU controller. */
 struct hal_iommu_info {
 	enum hal_iommu_kind kind;
@@ -213,8 +221,8 @@ size_t hal_iommu_controller_count(void);
 bool hal_iommu_controller_at(size_t index, struct hal_iommu_controller_descriptor* out_descriptor);
 
 /* Resolve a PCI requester routed through one controller descriptor. */
-bool hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor, uint16_t segment,
-		uint16_t requester_id, uint32_t* out_source_id);
+enum hal_iommu_pci_route_result hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor,
+		uint16_t segment, uint16_t requester_id, uint32_t* out_source_id);
 
 /* Convert an IOMMU hardware kind to a short diagnostic name. */
 static inline const char* hal_iommu_kind_string(enum hal_iommu_kind kind) {

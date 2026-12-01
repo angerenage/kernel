@@ -16,6 +16,7 @@ extern void hal_iommu_mock_set_discovered_controllers(
 		const struct hal_iommu_controller_descriptor* descriptors, size_t count);
 extern void hal_iommu_mock_reset_discovered_controllers(void);
 extern void hal_iommu_mock_fail_map_after(size_t successful_maps);
+extern void hal_iommu_mock_set_pci_route_failure(bool fail);
 extern bool dma_test_init_pmm(void);
 extern void mock_cache_reset(void);
 extern size_t mock_cache_dma_device_sync_count(void);
@@ -88,6 +89,16 @@ Test(dma, pci_requesters_resolve_through_platform_routing) {
 	cr_assert(dma_pci_source_resolve(1u, 5u, &first));
 	cr_assert_eq((uint32_t)(first >> 32u), DMA_DIRECT_CONTROLLER_INDEX);
 	cr_assert_eq((uint32_t)first, 0x00010005u);
+}
+
+Test(dma, ambiguous_pci_routing_never_falls_back_to_direct_dma) {
+	dma_test_prepare();
+	cr_assert(dma_init());
+
+	dma_source_t source = UINT64_C(0x123456789abcdef0);
+	hal_iommu_mock_set_pci_route_failure(true);
+	cr_assert_not(dma_pci_source_resolve(0u, 5u, &source));
+	cr_assert_eq(source, UINT64_C(0x123456789abcdef0));
 }
 
 Test(dma, unrouted_pci_requesters_use_contiguous_direct_dma) {

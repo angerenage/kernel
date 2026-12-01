@@ -25,6 +25,7 @@ static size_t mock_discovered_controller_count;
 static bool mock_discovery_initialized;
 static size_t mock_map_successes;
 static size_t mock_map_fail_after = SIZE_MAX;
+static bool mock_pci_route_failure;
 
 static struct hal_iommu_controller_descriptor mock_default_descriptor(
 		uintptr_t register_address, enum hal_iommu_kind kind) {
@@ -61,6 +62,11 @@ void hal_iommu_mock_reset_discovered_controllers(void) {
 	mock_discovery_reset_defaults();
 	mock_map_successes = 0u;
 	mock_map_fail_after = SIZE_MAX;
+	mock_pci_route_failure = false;
+}
+
+void hal_iommu_mock_set_pci_route_failure(bool fail) {
+	mock_pci_route_failure = fail;
 }
 
 void hal_iommu_mock_fail_map_after(size_t successful_maps) {
@@ -80,14 +86,15 @@ bool hal_iommu_controller_at(size_t index, struct hal_iommu_controller_descripto
 	return true;
 }
 
-bool hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor, uint16_t segment,
-		uint16_t requester_id, uint32_t* out_source_id) {
-	if (descriptor == NULL || out_source_id == NULL || segment != 0u) return false;
+enum hal_iommu_pci_route_result hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor,
+		uint16_t segment, uint16_t requester_id, uint32_t* out_source_id) {
+	if (descriptor == NULL || out_source_id == NULL || mock_pci_route_failure) return HAL_IOMMU_PCI_ROUTING_FAILURE;
+	if (segment != 0u) return HAL_IOMMU_PCI_NO_ROUTE;
 	if ((descriptor->register_address == 0x1000u && requester_id >= 128u) ||
 			(descriptor->register_address == 0x2000u && requester_id < 128u))
-		return false;
+		return HAL_IOMMU_PCI_OTHER_CONTROLLER;
 	*out_source_id = requester_id;
-	return true;
+	return HAL_IOMMU_PCI_MATCH;
 }
 
 static bool mock_power_of_two(size_t value) {

@@ -66,13 +66,13 @@ bool hal_iommu_controller_at(size_t index, struct hal_iommu_controller_descripto
 	return out_descriptor != NULL && index < loongarch_iommu_controllers(index, out_descriptor);
 }
 
-bool hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor, uint16_t segment,
-		uint16_t requester_id, uint32_t* out_source_id) {
-	if (descriptor == NULL || out_source_id == NULL || descriptor->segment != segment ||
-			requester_id >= descriptor->maximum_device_count)
-		return false;
+enum hal_iommu_pci_route_result hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor,
+		uint16_t segment, uint16_t requester_id, uint32_t* out_source_id) {
+	if (descriptor == NULL || out_source_id == NULL) return HAL_IOMMU_PCI_ROUTING_FAILURE;
+	if (descriptor->segment != segment) return HAL_IOMMU_PCI_NO_ROUTE;
+	if (requester_id >= descriptor->maximum_device_count) return HAL_IOMMU_PCI_OTHER_CONTROLLER;
 	*out_source_id = requester_id;
-	return true;
+	return HAL_IOMMU_PCI_MATCH;
 }
 
 bool hal_iommu_controller_init(struct hal_iommu_controller_state* controller,

@@ -382,19 +382,29 @@ bool dma_source_resolve(uint64_t controller_register_address, uint32_t local_sou
 
 bool dma_pci_source_resolve(uint16_t segment, uint16_t requester_id, dma_source_t* out_source) {
 	bool matched = false;
+	bool routed = false;
 	dma_source_t source = DMA_SOURCE_INVALID;
 
 	if (!dma_initialized || out_source == NULL) return false;
 	for (size_t index = 0u; index < dma_controller_count; index++) {
 		uint32_t local_source_id;
+		enum hal_iommu_pci_route_result result =
+				hal_iommu_pci_source(&dma_controllers[index].descriptor, segment, requester_id, &local_source_id);
 
-		if (!hal_iommu_pci_source(&dma_controllers[index].descriptor, segment, requester_id, &local_source_id))
+		if (result == HAL_IOMMU_PCI_ROUTING_FAILURE) return false;
+		if (result == HAL_IOMMU_PCI_OTHER_CONTROLLER) {
+			routed = true;
 			continue;
+		}
+		if (result == HAL_IOMMU_PCI_NO_ROUTE) continue;
+		if (result != HAL_IOMMU_PCI_MATCH) return false;
 		if (matched || index > UINT32_MAX) return false;
 		source = ((dma_source_t)index << 32u) | local_source_id;
 		matched = true;
+		routed = true;
 	}
 	if (!matched) {
+		if (routed) return false;
 		uint32_t identity = ((uint32_t)segment << 16u) | requester_id;
 		source = ((dma_source_t)DMA_DIRECT_CONTROLLER_INDEX << 32u) | identity;
 		if (source == DMA_SOURCE_INVALID) return false;
