@@ -24,7 +24,9 @@ struct interrupt {
 	bool bound;
 	bool pending;
 	bool retriggered;
+	bool message_quiesced;
 	bool destroying;
+	struct interrupt_quarantine* quarantine;
 };
 
 /* Message events remain reserved after teardown until a context-specific revocation protocol exists. */
@@ -393,12 +395,9 @@ enum interrupt_result interrupt_allocate_message(
 		free(quarantine);
 		return INTERRUPT_FAILED;
 	}
-	/* Keep this node even after destruction: stale device messages must not reach a recycled endpoint. */
+	/* Retain the reserve until teardown proves the producer is quiescent or quarantines the event. */
 	quarantine->event = interrupt->event;
-	state = spinlock_lock_irqsave(&interrupt_table_lock);
-	quarantine->next = interrupt_quarantine;
-	interrupt_quarantine = quarantine;
-	spinlock_unlock_irqrestore(&interrupt_table_lock, state);
+	interrupt->quarantine = quarantine;
 	out_message->message_address = request_message.address;
 	out_message->message_data = request_message.data;
 	*out_interrupt = interrupt;
@@ -432,7 +431,7 @@ enum interrupt_result interrupt_bind(struct interrupt* interrupt, struct signal*
 	}
 	table_state = spinlock_lock_irqsave(&interrupt_table_lock);
 	state = spinlock_lock_irqsave(&interrupt->lock);
-	if (interrupt->destroying || interrupt->bound) {
+	if (interrupt->destroying || interrupt->message_quiesced || interrupt->bound) {
 		already_bound = interrupt->bound;
 		spinlock_unlock_irqrestore(&interrupt->lock, state);
 		spinlock_unlock_irqrestore(&interrupt_table_lock, table_state);
@@ -496,6 +495,32 @@ enum interrupt_result interrupt_unbind(struct interrupt* interrupt) {
 	return INTERRUPT_OK;
 }
 
+enum interrupt_result interrupt_quiesce_message(struct interrupt* interrupt) {
+	struct irq_state state;
+	if (interrupt == NULL) return INTERRUPT_INVALID_ARGUMENTS;
+	state = spinlock_lock_irqsave(&interrupt->lock);
+	if (interrupt->destroying || interrupt->kind != INTERRUPT_KIND_MESSAGE) {
+		spinlock_unlock_irqrestore(&interrupt->lock, state);
+		return INTERRUPT_UNAVAILABLE;
+	}
+	if (interrupt->message_quiesced) {
+		spinlock_unlock_irqrestore(&interrupt->lock, state);
+		return INTERRUPT_OK;
+	}
+	if (interrupt->bound || interrupt->pending || interrupt->retriggered ||
+			__atomic_load_n(&interrupt->dispatch_count, __ATOMIC_ACQUIRE) != 0u) {
+		spinlock_unlock_irqrestore(&interrupt->lock, state);
+		return INTERRUPT_UNAVAILABLE;
+	}
+	if (!hal_interrupt_message_deinit(&interrupt->message_state)) {
+		spinlock_unlock_irqrestore(&interrupt->lock, state);
+		return INTERRUPT_FAILED;
+	}
+	interrupt->message_quiesced = true;
+	spinlock_unlock_irqrestore(&interrupt->lock, state);
+	return INTERRUPT_OK;
+}
+
 enum interrupt_result interrupt_destroy(struct interrupt* interrupt) {
 	struct interrupt** link;
 	struct signal* signal = NULL;
@@ -516,11 +541,20 @@ enum interrupt_result interrupt_destroy(struct interrupt* interrupt) {
 		spinlock_unlock_irqrestore(&interrupt_table_lock, state);
 		return INTERRUPT_FAILED;
 	}
-	if (interrupt->kind == INTERRUPT_KIND_MESSAGE && !hal_interrupt_message_deinit(&interrupt->message_state)) {
+	if (interrupt->kind == INTERRUPT_KIND_MESSAGE && !interrupt->message_quiesced &&
+			!hal_interrupt_message_deinit(&interrupt->message_state)) {
 		interrupt->destroying = false;
 		spinlock_unlock(&interrupt->lock);
 		spinlock_unlock_irqrestore(&interrupt_table_lock, state);
 		return INTERRUPT_FAILED;
+	}
+	if (interrupt->kind == INTERRUPT_KIND_MESSAGE && interrupt->quarantine != NULL) {
+		if (interrupt->message_quiesced) free(interrupt->quarantine);
+		else {
+			interrupt->quarantine->next = interrupt_quarantine;
+			interrupt_quarantine = interrupt->quarantine;
+		}
+		interrupt->quarantine = NULL;
 	}
 	for (link = &interrupt_table; *link != NULL && *link != interrupt; link = &(*link)->next) {
 	}

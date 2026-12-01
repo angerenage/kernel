@@ -68,6 +68,9 @@ enum interrupt_result interrupt_bind(struct interrupt* interrupt, struct signal*
 /* Stop publication and detach the Signal while retaining source ownership. */
 enum interrupt_result interrupt_unbind(struct interrupt* interrupt);
 
+/* Complete teardown of a caller-disabled message producer so its event may be reused after destruction. */
+enum interrupt_result interrupt_quiesce_message(struct interrupt* interrupt);
+
 /* Permanently disable an interrupt and release its source and delivery identity. */
 enum interrupt_result interrupt_destroy(struct interrupt* interrupt);
 

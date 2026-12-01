@@ -211,6 +211,14 @@ static syscall_result_t kernel_interrupt_destroy_handler(
 	return syscall_result_ok(0u);
 }
 
+static syscall_result_t kernel_interrupt_quiesce_handler(
+		const struct cap_request* req, struct kernel_interrupt* managed) {
+	struct interrupt_simple_request request;
+	if ((req->rights & CAP_MANAGE) == 0u) return syscall_result_error(SYSCALL_STATUS_DENIED, 0u);
+	if (!copy_request(req, &request, sizeof(request))) return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
+	return interrupt_result_to_syscall(interrupt_quiesce_message(managed->interrupt));
+}
+
 static syscall_result_t kernel_interrupt_handler(const struct cap_request* req) {
 	struct interrupt_request_header header;
 	struct kernel_interrupt* managed;
@@ -225,6 +233,8 @@ static syscall_result_t kernel_interrupt_handler(const struct cap_request* req) 
 		return kernel_interrupt_bind_handler(req, managed);
 	case INTERRUPT_OP_UNBIND:
 		return kernel_interrupt_unbind_handler(req, managed);
+	case INTERRUPT_OP_QUIESCE:
+		return kernel_interrupt_quiesce_handler(req, managed);
 	case INTERRUPT_OP_DESTROY:
 		return kernel_interrupt_destroy_handler(req, managed);
 	default:

@@ -31,5 +31,8 @@ syscall_status_t interrupt_bind(cap_id_t interrupt_cap, cap_id_t signal_cap);
 /* Detach the Signal while retaining ownership of the Interrupt. */
 syscall_status_t interrupt_unbind(cap_id_t interrupt_cap);
 
+/* Confirm that a message producer is disabled and complete receiver teardown before event reuse. */
+syscall_status_t interrupt_quiesce(cap_id_t interrupt_cap);
+
 /* Destroy an Interrupt and invalidate every capability grant that references it. */
 syscall_status_t interrupt_destroy(cap_id_t interrupt_cap);

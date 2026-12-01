@@ -56,6 +56,7 @@ enum interrupt_op {
 	INTERRUPT_OP_BIND,
 	INTERRUPT_OP_UNBIND,
 	INTERRUPT_OP_DESTROY,
+	INTERRUPT_OP_QUIESCE,
 };
 
 /* Common header for Interrupt capability requests. */
@@ -69,7 +70,7 @@ struct interrupt_bind_request {
 	cap_id_t signal_cap;
 };
 
-/* Empty request used for info, unbind, and destroy operations. */
+/* Empty request used for info, unbind, quiesce, and destroy operations. */
 struct interrupt_simple_request {
 	struct interrupt_request_header header;
 };

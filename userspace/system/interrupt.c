@@ -129,6 +129,11 @@ syscall_status_t interrupt_unbind(cap_id_t interrupt_cap) {
 	return fixed_call(interrupt_cap, &request, sizeof(request), NULL, 0u, INTERRUPT_OP_UNBIND);
 }
 
+syscall_status_t interrupt_quiesce(cap_id_t interrupt_cap) {
+	const struct interrupt_simple_request request = {.header = {.op = INTERRUPT_OP_QUIESCE}};
+	return fixed_call(interrupt_cap, &request, sizeof(request), NULL, 0u, INTERRUPT_OP_QUIESCE);
+}
+
 syscall_status_t interrupt_destroy(cap_id_t interrupt_cap) {
 	const struct interrupt_simple_request request = {.header = {.op = INTERRUPT_OP_DESTROY}};
 	return fixed_call(interrupt_cap, &request, sizeof(request), NULL, 0u, INTERRUPT_OP_DESTROY);

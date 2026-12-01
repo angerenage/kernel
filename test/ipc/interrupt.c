@@ -209,6 +209,42 @@ Test(interrupt_core, message_allocation_tries_every_matching_range) {
 	cr_assert_not(interrupt_message_context_create(UINT32_MAX, NULL, &context));
 }
 
+Test(interrupt_core, message_events_reuse_only_after_explicit_quiescence) {
+	const struct hal_interrupt_message_range range = {
+		.domain = 0u, .delivery = {.domain = 0u, .base = 230u, .limit = 231u}
+	};
+	interrupt_message_context_t context;
+	struct interrupt_message first_message;
+	struct interrupt_message second_message;
+	struct interrupt* first;
+	struct interrupt* second;
+	struct interrupt* unavailable = NULL;
+	struct signal* signal;
+
+	cpu_bind_current(&interrupt_test_cpu);
+	ipc_test_init_heap();
+	cr_assert(interrupt_init());
+	cr_assert(interrupt_message_context_create(0u, NULL, &context));
+	hal_interrupt_mock_set_message_ranges(&range, 1u);
+	cr_assert_eq(interrupt_allocate_message(context, &first, &first_message), INTERRUPT_OK);
+	signal = signal_create();
+	cr_assert_not_null(signal);
+	cr_assert_eq(interrupt_bind(first, signal), INTERRUPT_OK);
+	cr_assert_eq(interrupt_quiesce_message(first), INTERRUPT_UNAVAILABLE);
+	cr_assert_eq(interrupt_unbind(first), INTERRUPT_OK);
+	cr_assert_eq(signal_destroy(signal), SIGNAL_OK);
+	cr_assert_eq(interrupt_quiesce_message(first), INTERRUPT_OK);
+	cr_assert_eq(interrupt_quiesce_message(first), INTERRUPT_OK);
+	cr_assert_eq(interrupt_destroy(first), INTERRUPT_OK);
+	interrupt_release(first);
+
+	cr_assert_eq(interrupt_allocate_message(context, &second, &second_message), INTERRUPT_OK);
+	cr_assert_eq(second_message.message_data, first_message.message_data);
+	cr_assert_eq(interrupt_destroy(second), INTERRUPT_OK);
+	interrupt_release(second);
+	cr_assert_eq(interrupt_allocate_message(context, &unavailable, &second_message), INTERRUPT_UNAVAILABLE);
+}
+
 Test(interrupt_core, source_identity_configuration_and_signal_lifecycle) {
 	interrupt_source_t token;
 	struct interrupt* interrupt;

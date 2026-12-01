@@ -357,6 +357,7 @@ static void cleanup(struct ahci_transport* transport) {
 		transport->ports[index].registers->interrupt_enable = 0u;
 	if (transport->interrupt_bound) (void)interrupt_unbind(transport->interrupt_cap);
 	transport->interrupt_bound = false;
+	if (transport->interrupt_cap != CAP_ID_INVALID) (void)interrupt_quiesce(transport->interrupt_cap);
 	active_transport = NULL;
 	if (transport->interrupt_signal_cap != CAP_ID_INVALID) {
 		(void)signal_clear_handler(transport->interrupt_signal_cap);
