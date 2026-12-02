@@ -38,6 +38,7 @@ platform_kernel_objects += [
 	files('hal/interrupts/interrupts.c'),
 	files('hal/interrupts/pic.c'),
 	files('hal/iommu/iommu.c'),
+	files('hal/iommu/routing.c'),
 	files('hal/iommu/vtd.c'),
 	files('hal/iommu/amd.c'),
 	files('hal/paging.c'),

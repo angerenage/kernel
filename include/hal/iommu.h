@@ -46,6 +46,8 @@ struct hal_iommu_controller_descriptor {
 	uintptr_t register_address;
 	uint32_t source_count_limit;
 #if defined(PLATFORM_PC_X86_64)
+	const uint8_t* firmware_scopes;
+	uint16_t firmware_scopes_size;
 	uint8_t firmware_flags;
 	uint8_t firmware_io_address_bits;
 	uint8_t firmware_physical_address_bits;

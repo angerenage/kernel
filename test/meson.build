@@ -701,6 +701,16 @@ test_suites = [
 if platform == 'pc_x86_64'
 	test_suites += [
 		{
+			'name': 'x86_64_iommu_routing',
+			'sources': files(
+				'platform/x86_64/iommu_routing_test.c',
+				'../platforms/pc_x86_64/hal/iommu/routing.c',
+			),
+			'link_with': base_test_lib,
+			'c_args': ['-DPLATFORM_PC_X86_64'],
+			'suites': ['unit', 'platform'],
+		},
+		{
 			'name': 'io_port',
 			'sources': files(
 				'address_space/test_support.c',

@@ -8,6 +8,7 @@
 #include <hal/iommu.h>
 
 #include "amd.h"
+#include "routing.h"
 #include "vtd.h"
 
 static bool amd_register_previously_seen(const uint8_t* start, const uint8_t* current, uint64_t registers) {
@@ -68,7 +69,11 @@ static size_t table_units(const struct acpi_sdt_header* table, size_t table_pref
 					};
 					if (kind == HAL_IOMMU_KIND_INTEL_VTD)
 						out->firmware_physical_address_bits = ((const uint8_t*)table)[36u] + 1u;
-					if (kind == HAL_IOMMU_KIND_INTEL_VTD) memcpy(&out->firmware_segment, cursor + 6u, sizeof(uint16_t));
+					if (kind == HAL_IOMMU_KIND_INTEL_VTD) {
+						memcpy(&out->firmware_segment, cursor + 6u, sizeof(uint16_t));
+						out->firmware_scopes = cursor + 16u;
+						out->firmware_scopes_size = length - 16u;
+					}
 					if (kind == HAL_IOMMU_KIND_AMD) {
 						uint32_t iv_info;
 						memcpy(&iv_info, (const uint8_t*)table + 36u, sizeof(iv_info));
@@ -87,15 +92,7 @@ static size_t table_units(const struct acpi_sdt_header* table, size_t table_pref
 
 enum hal_iommu_pci_route_result hal_iommu_pci_source(const struct hal_iommu_controller_descriptor* descriptor,
 		uint16_t segment, uint16_t requester_id, uint32_t* out_source_id) {
-	if (descriptor == NULL || out_source_id == NULL) return HAL_IOMMU_PCI_ROUTING_FAILURE;
-	if (descriptor->firmware_segment != segment) return HAL_IOMMU_PCI_NO_ROUTE;
-	/* A VT-d include-all DRHD or a sole-segment AMD IVHD owns requester IDs directly. */
-	if (descriptor->kind == HAL_IOMMU_KIND_INTEL_VTD && (descriptor->firmware_flags & 1u) == 0u)
-		return HAL_IOMMU_PCI_ROUTING_FAILURE;
-	if (descriptor->kind != HAL_IOMMU_KIND_INTEL_VTD && descriptor->kind != HAL_IOMMU_KIND_AMD)
-		return HAL_IOMMU_PCI_ROUTING_FAILURE;
-	*out_source_id = requester_id;
-	return HAL_IOMMU_PCI_MATCH;
+	return x86_iommu_pci_route(descriptor, segment, requester_id, out_source_id);
 }
 
 size_t hal_iommu_controller_count(void) {
