@@ -943,10 +943,6 @@ bool address_space_unmap(struct address_space* space, struct mapping* mapping) {
 		return false;
 	}
 	if (space->kind == ADDRESS_SPACE_KIND_DEVICE) {
-		if (__atomic_load_n(&space->backend.device.unquiesced_binding_count, __ATOMIC_ACQUIRE) != 0u) {
-			spinlock_unlock_irqrestore(&space->lock, state);
-			return false;
-		}
 		controller = dma_controller_state(space->backend.device.controller_index);
 		if ((!space_is_direct_device(space) && controller == NULL) ||
 				(mapping->access != 0u && !space_is_direct_device(space) &&
@@ -1002,9 +998,6 @@ bool address_space_protect(struct address_space* space, struct mapping* mapping,
 	state = spinlock_lock_irqsave(&space->lock);
 	if (!mapping_belongs(space, mapping)) goto fail;
 	if (space->kind == ADDRESS_SPACE_KIND_DEVICE) {
-		if ((access & mapping->access) != mapping->access &&
-				__atomic_load_n(&space->backend.device.unquiesced_binding_count, __ATOMIC_ACQUIRE) != 0u)
-			goto fail;
 		if (space_is_direct_device(space)) {
 			if ((access & MEMORY_ACCESS_EXEC) != 0u) goto fail;
 			__atomic_store_n(&mapping->access, access, __ATOMIC_RELEASE);

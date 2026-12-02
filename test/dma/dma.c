@@ -207,14 +207,13 @@ Test(dma, unrouted_pci_requesters_use_contiguous_direct_dma) {
 	cr_assert(dma_bind(source, space, &binding));
 	cr_assert(dma_mapping_sync(space, mapping, 0u, 2u * granule, DMA_SYNC_FOR_DEVICE));
 	cr_assert_not(dma_unbind(binding));
-	cr_assert_not(address_space_protect(space, mapping, MEMORY_ACCESS_READ));
-	cr_assert_not(address_space_unmap(space, mapping));
-	cr_assert(dma_binding_quiesce(binding));
+	/* Completed buffers can be retired without detaching an otherwise active requester. */
 	cr_assert(address_space_protect(space, mapping, MEMORY_ACCESS_READ));
-	cr_assert(dma_unbind(binding));
-	dma_binding_release(binding);
 	cr_assert(address_space_unmap(space, mapping));
 	mapping_release(mapping);
+	cr_assert(dma_binding_quiesce(binding));
+	cr_assert(dma_unbind(binding));
+	dma_binding_release(binding);
 	memory_release(memory);
 	address_space_device_release(space);
 }
