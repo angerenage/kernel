@@ -177,10 +177,12 @@ bool dt_node_reg_raw(struct dt_node node, size_t index, struct dt_reg* out) {
 	return true;
 }
 
-static bool dt_node_translate(struct dt_node node, uint64_t* address) {
+static bool dt_node_translate(struct dt_node node, uint64_t interval_size, uint64_t* address) {
 	struct dt_node bus = dt_node_parent(node);
+	uint64_t interval_end;
 
-	if (address == NULL || !dt_node_valid(bus)) return false;
+	if (address == NULL || !dt_node_valid(bus) || add_overflow_u64(*address, interval_size, &interval_end))
+		return false;
 	for (;;) {
 		struct dt_node parent = dt_node_parent(bus);
 
@@ -210,17 +212,20 @@ static bool dt_node_translate(struct dt_node node, uint64_t* address) {
 		for (size_t first_cell = 0u; first_cell < ranges.size / 4u; first_cell += tuple_cells) {
 			uint64_t child;
 			uint64_t parent_address;
-			uint64_t size;
+			uint64_t range_size;
 			uint64_t end;
 			uint64_t candidate;
 
 			if (!dt_property_read_cells(&ranges, first_cell, child_cells, &child) ||
 					!dt_property_read_cells(&ranges, first_cell + child_cells, parent_cells, &parent_address) ||
-					!dt_property_read_cells(&ranges, first_cell + child_cells + parent_cells, size_cells, &size) ||
-					add_overflow_u64(child, size, &end))
+					!dt_property_read_cells(
+							&ranges, first_cell + child_cells + parent_cells, size_cells, &range_size) ||
+					add_overflow_u64(child, range_size, &end))
 				return false;
-			if (*address < child || *address >= end) continue;
-			if (add_overflow_u64(parent_address, *address - child, &candidate) || matched) return false;
+			if (*address < child || *address >= end || interval_size > end - *address) continue;
+			if (add_overflow_u64(parent_address, *address - child, &candidate) ||
+					add_overflow_u64(candidate, interval_size, &interval_end) || matched)
+				return false;
 			translated = candidate;
 			matched = true;
 		}
@@ -233,7 +238,8 @@ static bool dt_node_translate(struct dt_node node, uint64_t* address) {
 bool dt_node_reg(struct dt_node node, size_t index, struct dt_reg* out) {
 	struct dt_reg reg;
 
-	if (out == NULL || !dt_node_reg_raw(node, index, &reg) || !dt_node_translate(node, &reg.address)) return false;
+	if (out == NULL || !dt_node_reg_raw(node, index, &reg) || !dt_node_translate(node, reg.size, &reg.address))
+		return false;
 	*out = reg;
 	return true;
 }
@@ -301,8 +307,8 @@ bool dt_pci_iommu_route(
 				return false;
 			if (routed_id >= rid_base && routed_id - rid_base < length) {
 				uint64_t source = source_base + (routed_id - rid_base);
-				if (source > UINT32_MAX || !dt_node_reg(controller, 0u, &registers) || registers.address == 0u ||
-						matched)
+				if (!dt_node_enabled(controller) || source > UINT32_MAX || !dt_node_reg(controller, 0u, &registers) ||
+						registers.address == 0u || matched)
 					return false;
 				*out_controller_address = registers.address;
 				*out_source_id = (uint32_t)source;

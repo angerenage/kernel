@@ -370,6 +370,62 @@ Test(dt, decodes_and_translates_device_registers) {
 	cr_assert_eq(decoded.size, 0x100u);
 }
 
+Test(dt, register_translation_requires_the_complete_interval) {
+	uint8_t two_cells[4];
+	uint8_t ranges[24];
+	uint8_t valid_reg[16];
+	uint8_t crossing_reg[16];
+	struct dt_reg decoded = {.address = UINT64_MAX, .size = UINT64_MAX};
+	size_t address_cells_name;
+	size_t size_cells_name;
+	size_t ranges_name;
+	size_t reg_name;
+
+	test_reset();
+	address_cells_name = test_string("#address-cells");
+	size_cells_name = test_string("#size-cells");
+	ranges_name = test_string("ranges");
+	reg_name = test_string("reg");
+	test_write_u32(two_cells, 2u);
+	memset(ranges, 0, sizeof(ranges));
+	test_write_u32(ranges + 4u, 0x1000u);
+	test_write_u32(ranges + 12u, 0x2000u);
+	test_write_u32(ranges + 20u, 0x100u);
+	memset(valid_reg, 0, sizeof(valid_reg));
+	test_write_u32(valid_reg + 4u, 0x1080u);
+	test_write_u32(valid_reg + 12u, 0x80u);
+	memcpy(crossing_reg, valid_reg, sizeof(crossing_reg));
+	test_write_u32(crossing_reg + 12u, 0x81u);
+	test_begin_node("");
+	test_property(17u, address_cells_name, two_cells, sizeof(two_cells));
+	test_property(17u, size_cells_name, two_cells, sizeof(two_cells));
+	test_begin_node("bus");
+	test_property(17u, address_cells_name, two_cells, sizeof(two_cells));
+	test_property(17u, size_cells_name, two_cells, sizeof(two_cells));
+	test_property(17u, ranges_name, ranges, sizeof(ranges));
+	test_begin_node("valid@1080");
+	test_property(17u, reg_name, valid_reg, sizeof(valid_reg));
+	test_end_node();
+	test_begin_node("crossing@1080");
+	test_property(17u, reg_name, crossing_reg, sizeof(crossing_reg));
+	test_end_node();
+	test_end_node();
+	test_end_node();
+	test_token(9u);
+	test_header(17u);
+	cr_assert(test_dt_init(test_arena));
+	struct dt_node bus = dt_node_child(dt_root());
+	struct dt_node valid = dt_node_child(bus);
+	struct dt_node crossing = dt_node_next(valid);
+	cr_assert(dt_node_reg(valid, 0u, &decoded));
+	cr_assert_eq(decoded.address, 0x2080u);
+	cr_assert_eq(decoded.size, 0x80u);
+	decoded = (struct dt_reg){.address = UINT64_MAX, .size = UINT64_MAX};
+	cr_assert_not(dt_node_reg(crossing, 0u, &decoded));
+	cr_assert_eq(decoded.address, UINT64_MAX);
+	cr_assert_eq(decoded.size, UINT64_MAX);
+}
+
 Test(dt, rejects_offsets_inside_tokens) {
 	static const uint8_t fake_node[] = {0u, 0u, 0u, 1u};
 	struct dt_property property;
@@ -491,9 +547,10 @@ Test(dt, resolves_legacy_phandles) {
 
 Test(dt, resolves_pci_iommu_maps) {
 	static const uint8_t pci_type[] = "pci";
+	static const uint8_t disabled[] = "disabled";
 	uint8_t one_cell[4];
 	uint8_t registers[16];
-	uint8_t iommu_map[16];
+	uint8_t iommu_map[32];
 	uint64_t controller_address;
 	uint32_t source_id;
 	size_t address_cells_name;
@@ -505,6 +562,7 @@ Test(dt, resolves_pci_iommu_maps) {
 	size_t domain_name;
 	size_t map_name;
 	size_t mask_name;
+	size_t status_name;
 
 	test_reset();
 	address_cells_name = test_string("#address-cells");
@@ -516,6 +574,7 @@ Test(dt, resolves_pci_iommu_maps) {
 	domain_name = test_string("linux,pci-domain");
 	map_name = test_string("iommu-map");
 	mask_name = test_string("iommu-map-mask");
+	status_name = test_string("status");
 	test_write_u32(one_cell, 2u);
 	test_write_u32(registers, 0u);
 	test_write_u32(registers + 4u, 0x100000u);
@@ -525,6 +584,10 @@ Test(dt, resolves_pci_iommu_maps) {
 	test_write_u32(iommu_map + 4u, 1u);
 	test_write_u32(iommu_map + 8u, 0x200u);
 	test_write_u32(iommu_map + 12u, 0x100u);
+	test_write_u32(iommu_map + 16u, 0x300u);
+	test_write_u32(iommu_map + 20u, 2u);
+	test_write_u32(iommu_map + 24u, 0x400u);
+	test_write_u32(iommu_map + 28u, 0x100u);
 	test_begin_node("");
 	test_property(17u, address_cells_name, one_cell, sizeof(one_cell));
 	test_property(17u, size_cells_name, one_cell, sizeof(one_cell));
@@ -533,6 +596,14 @@ Test(dt, resolves_pci_iommu_maps) {
 	test_property(17u, phandle_name, one_cell, sizeof(one_cell));
 	test_property(17u, iommu_cells_name, one_cell, sizeof(one_cell));
 	test_property(17u, reg_name, registers, sizeof(registers));
+	test_end_node();
+	test_begin_node("iommu@110000");
+	test_write_u32(one_cell, 2u);
+	test_property(17u, phandle_name, one_cell, sizeof(one_cell));
+	test_write_u32(one_cell, 1u);
+	test_property(17u, iommu_cells_name, one_cell, sizeof(one_cell));
+	test_property(17u, reg_name, registers, sizeof(registers));
+	test_property(17u, status_name, disabled, sizeof(disabled));
 	test_end_node();
 	test_begin_node("pcie@200000");
 	test_property(17u, device_type_name, pci_type, sizeof(pci_type));
@@ -550,6 +621,7 @@ Test(dt, resolves_pci_iommu_maps) {
 	cr_assert_eq(controller_address, 0x100000u);
 	cr_assert_eq(source_id, 0x220u);
 	cr_assert_not(dt_pci_iommu_route(0u, 0x200u, &controller_address, &source_id));
+	cr_assert_not(dt_pci_iommu_route(0u, 0x320u, &controller_address, &source_id));
 	cr_assert_not(dt_pci_iommu_route(1u, 0x120u, &controller_address, &source_id));
 }
 

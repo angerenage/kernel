@@ -88,20 +88,38 @@ static bool acpi_physical_span(uintptr_t physical, size_t size, const void** out
 	return true;
 }
 
-static bool acpi_sdt(uintptr_t physical, const char signature[4], const struct acpi_sdt_header** out) {
+static bool acpi_sdt_validate(uintptr_t physical, const struct acpi_sdt_header** out) {
 	const struct acpi_sdt_header* header;
 	const void* bytes;
 	uint32_t length;
 
 	if (!acpi_physical_span(physical, sizeof(*header), &bytes)) return false;
 	header = bytes;
-	if (!acpi_signature_valid(signature, header)) return false;
 	memcpy(&length, &header->length, sizeof(length));
 	if (length < sizeof(*header) || length > ACPI_SDT_MAX_SIZE || !acpi_physical_span(physical, (size_t)length, &bytes))
 		return false;
 	header = bytes;
 	if (!acpi_checksum_valid(header, (size_t)length)) return false;
 	if (out != NULL) *out = header;
+	return true;
+}
+
+static bool acpi_sdt(uintptr_t physical, const char signature[4], const struct acpi_sdt_header** out) {
+	const struct acpi_sdt_header* table;
+
+	if (!acpi_sdt_validate(physical, &table) || !acpi_signature_valid(signature, table)) return false;
+	if (out != NULL) *out = table;
+	return true;
+}
+
+static bool acpi_root_children_valid(const struct acpi_root_state* root) {
+	if (root == NULL || root->table == NULL) return false;
+	for (size_t index = 0u; index < root->entry_count; index++) {
+		const uint8_t* entry = (const uint8_t*)root->table + sizeof(*root->table) + index * root->entry_size;
+		uint64_t physical = root->entry_size == sizeof(uint64_t) ? acpi_read_u64(entry) : acpi_read_u32(entry);
+
+		if (physical == 0u || physical > UINTPTR_MAX || !acpi_sdt_validate((uintptr_t)physical, NULL)) return false;
+	}
 	return true;
 }
 
@@ -202,6 +220,7 @@ bool acpi_init(const struct boot_info* info) {
 		.entry_count = ((size_t)root_length - sizeof(*root)) / entry_size,
 		.entry_size = entry_size,
 	};
+	if (!acpi_root_children_valid(&root_state)) return false;
 	acpi_dsdt_table = acpi_fadt_dsdt(&root_state);
 	acpi_root = root_state;
 	__atomic_store_n(&acpi_initialized, true, __ATOMIC_RELEASE);

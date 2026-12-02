@@ -129,7 +129,7 @@ static struct acpi_sdt_header* test_fadt(size_t offset, size_t size, uint32_t ds
 	return fadt;
 }
 
-Test(acpi, cursor_iteration_skips_invalid_tables_and_preserves_duplicates) {
+Test(acpi, cursor_iteration_preserves_duplicates) {
 	const uintptr_t entries[] = {
 		test_physical(0x400u),
 		test_physical(0x500u),
@@ -137,7 +137,6 @@ Test(acpi, cursor_iteration_skips_invalid_tables_and_preserves_duplicates) {
 		test_physical(0x600u),
 	};
 	struct acpi_sdt_header* apic;
-	struct acpi_sdt_header* invalid;
 	struct acpi_sdt_header* facp;
 	const struct acpi_sdt_header* found;
 	struct test_rsdp* rsdp;
@@ -145,9 +144,8 @@ Test(acpi, cursor_iteration_skips_invalid_tables_and_preserves_duplicates) {
 
 	test_reset();
 	apic = test_table(0x400u, "APIC", sizeof(*apic));
-	invalid = test_table(0x500u, "APIC", sizeof(*invalid));
+	test_table(0x500u, "FACP", sizeof(struct acpi_sdt_header));
 	facp = test_table(0x600u, "FACP", sizeof(*facp));
-	invalid->checksum++;
 	test_root(true, entries, sizeof(entries) / sizeof(entries[0]));
 	rsdp = test_rsdp(true);
 	cr_assert(test_acpi_init(rsdp));
@@ -177,21 +175,18 @@ Test(acpi, cursor_iteration_skips_invalid_tables_and_preserves_duplicates) {
 	cr_assert_eq(cursor, 4u);
 }
 
-Test(acpi, filters_signatures_before_validating_table_contents) {
+Test(acpi, rejects_malformed_children_before_signature_filtering) {
 	const uintptr_t entries[] = {test_physical(0x400u), test_physical(0x500u)};
 	struct acpi_sdt_header* unrelated;
-	struct acpi_sdt_header* apic;
 	struct test_rsdp* rsdp;
 
 	test_reset();
 	unrelated = test_table(0x400u, "FACP", sizeof(*unrelated));
 	unrelated->checksum++;
-	apic = test_table(0x500u, "APIC", sizeof(*apic));
+	test_table(0x500u, "APIC", sizeof(struct acpi_sdt_header));
 	test_root(true, entries, sizeof(entries) / sizeof(entries[0]));
 	rsdp = test_rsdp(true);
-	cr_assert(test_acpi_init(rsdp));
-
-	cr_assert_eq(acpi_table_next("APIC", NULL), apic);
+	cr_assert_not(test_acpi_init(rsdp));
 }
 
 Test(acpi, resolves_legacy_dsdt_and_keeps_fadt_accessible) {
@@ -351,7 +346,6 @@ Test(acpi, table_may_cross_adjacent_acpi_ranges) {
 Test(acpi, table_may_not_cross_a_gap_between_acpi_ranges) {
 	const uintptr_t entries[] = {test_physical(0x800u)};
 	struct test_rsdp* rsdp;
-	acpi_cursor_t cursor = ACPI_CURSOR_INIT;
 
 	test_reset();
 	test_table(0x800u, "APIC", 64u);
@@ -363,25 +357,20 @@ Test(acpi, table_may_not_cross_a_gap_between_acpi_ranges) {
 	test_ranges[1] = (struct mem_range){
 		.base = test_physical(0x821u), .length = TEST_ARENA_SIZE - 0x821u, .type = MEM_RANGE_ACPI
 	};
-	cr_assert(test_acpi_init(rsdp));
-	cr_assert_null(acpi_table_next("APIC", &cursor));
-	cr_assert_eq(cursor, 1u);
+	cr_assert_not(test_acpi_init(rsdp));
 }
 
 Test(acpi, rejects_oversized_children) {
 	const uintptr_t entries[] = {test_physical(0x800u)};
 	struct acpi_sdt_header* table;
 	struct test_rsdp* rsdp;
-	acpi_cursor_t cursor = ACPI_CURSOR_INIT;
 
 	test_reset();
 	table = test_table(0x800u, "APIC", sizeof(*table));
 	table->length = 16u * 1024u * 1024u + 1u;
 	test_root(true, entries, 1u);
 	rsdp = test_rsdp(true);
-	cr_assert(test_acpi_init(rsdp));
-	cr_assert_null(acpi_table_next("APIC", &cursor));
-	cr_assert_eq(cursor, 1u);
+	cr_assert_not(test_acpi_init(rsdp));
 }
 
 Test(acpi, rejects_non_acpi_or_reserved_ranges) {
