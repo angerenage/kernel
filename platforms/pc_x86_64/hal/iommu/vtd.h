@@ -9,6 +9,9 @@ bool x86_vtd_controller_init(struct hal_iommu_controller_state* controller,
 /* Disable an Intel VT-d controller and release its resources. */
 void x86_vtd_controller_deinit(struct hal_iommu_controller_state* controller);
 
+enum hal_iommu_fault_poll_result x86_vtd_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault);
+
 /* Return whether VT-d can enforce an access mask exactly. */
 bool x86_vtd_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access);
 

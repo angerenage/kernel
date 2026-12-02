@@ -9,6 +9,9 @@ bool loongarch_iommu_v1_controller_init(struct hal_iommu_controller_state* contr
 /* Disable one unused LoongArch IOMMUv1 controller. */
 void loongarch_iommu_v1_controller_deinit(struct hal_iommu_controller_state* controller);
 
+enum hal_iommu_fault_poll_result loongarch_iommu_v1_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault);
+
 /* Return whether IOMMUv1 can enforce the requested access exactly. */
 bool loongarch_iommu_v1_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access);
 

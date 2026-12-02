@@ -620,10 +620,6 @@ bool dma_fault_report(dma_source_t source, uint64_t address, uint64_t reason, ui
 		return false;
 	struct irq_state state = spinlock_lock_irqsave(&controller->lock);
 	struct dma_binding* binding = dma_binding_find(controller, source);
-	if (binding == NULL) {
-		spinlock_unlock_irqrestore(&controller->lock, state);
-		return false;
-	}
 	if (controller->fault_sequence == UINT64_MAX) hcf();
 	controller->last_fault = (struct dma_fault_info){
 		.source = source,
@@ -633,9 +629,46 @@ bool dma_fault_report(dma_source_t source, uint64_t address, uint64_t reason, ui
 		.sequence = ++controller->fault_sequence,
 	};
 	controller->fault_valid = true;
-	binding->faulted = true;
+	if (binding != NULL) binding->faulted = true;
 	spinlock_unlock_irqrestore(&controller->lock, state);
 	return true;
+}
+
+void dma_fault_poll(void) {
+	if (!dma_initialized) return;
+	for (uint32_t index = 0u; index < dma_controller_count; index++) {
+		struct dma_controller* controller = &dma_controllers[index];
+		if (!dma_controller_is_initialized(controller)) continue;
+		for (size_t count = 0u; count < 64u; count++) {
+			struct hal_iommu_fault_record fault;
+			struct irq_state state = spinlock_lock_irqsave(&controller->lock);
+			enum hal_iommu_fault_poll_result result = hal_iommu_fault_poll(&controller->hal, &fault);
+			if (result == HAL_IOMMU_FAULT_RECORD) {
+				if (!dma_controller_source_valid(controller, fault.source_id)) {
+					spinlock_unlock_irqrestore(&controller->lock, state);
+					hcf();
+				}
+				if (controller->fault_sequence == UINT64_MAX) {
+					spinlock_unlock_irqrestore(&controller->lock, state);
+					hcf();
+				}
+				dma_source_t source = ((uint64_t)index << 32u) | fault.source_id;
+				controller->last_fault = (struct dma_fault_info){
+					.source = source,
+					.address = fault.address,
+					.reason = fault.reason,
+					.flags = fault.flags,
+					.sequence = ++controller->fault_sequence,
+				};
+				controller->fault_valid = true;
+				struct dma_binding* binding = dma_binding_find(controller, source);
+				if (binding != NULL) binding->faulted = true;
+			}
+			spinlock_unlock_irqrestore(&controller->lock, state);
+			if (result == HAL_IOMMU_FAULT_EMPTY) break;
+			if (result == HAL_IOMMU_FAULT_FAILED) hcf();
+		}
+	}
 }
 
 bool dma_fault_query(uint32_t controller_index, struct dma_fault_info* out_fault) {

@@ -137,6 +137,13 @@ void loongarch_iommu_v1_controller_deinit(struct hal_iommu_controller_state* con
 	la_unlock(controller);
 }
 
+enum hal_iommu_fault_poll_result loongarch_iommu_v1_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault) {
+	if (controller == NULL || !controller->initialized || out_fault == NULL) return HAL_IOMMU_FAULT_FAILED;
+	/* IOMMUv1 exposes faults through its firmware-described exception interrupt, not a polled record queue. */
+	return HAL_IOMMU_FAULT_EMPTY;
+}
+
 bool loongarch_iommu_v1_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access) {
 	if (controller == NULL || !controller->initialized) return false;
 	struct iommu_pt_format format = la_format(controller);

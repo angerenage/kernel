@@ -9,6 +9,9 @@ bool x86_amd_iommu_controller_init(struct hal_iommu_controller_state* controller
 /* Disable an AMD IOMMU controller and release its resources. */
 void x86_amd_iommu_controller_deinit(struct hal_iommu_controller_state* controller);
 
+enum hal_iommu_fault_poll_result x86_amd_iommu_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault);
+
 /* Return whether the AMD IOMMU can enforce an access mask exactly. */
 bool x86_amd_iommu_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access);
 

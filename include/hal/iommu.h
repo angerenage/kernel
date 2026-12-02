@@ -80,6 +80,20 @@ struct hal_iommu_page_table_state {
 	uint8_t levels;
 };
 
+/* Architecture-neutral fault record returned by a physical controller. */
+struct hal_iommu_fault_record {
+	uint64_t address;
+	uint64_t reason;
+	uint64_t flags;
+	uint32_t source_id;
+};
+
+enum hal_iommu_fault_poll_result {
+	HAL_IOMMU_FAULT_EMPTY = 0,
+	HAL_IOMMU_FAULT_RECORD,
+	HAL_IOMMU_FAULT_FAILED,
+};
+
 #if defined(PLATFORM_PC_X86_64)
 /* Concrete state of one x86 Intel or AMD DMA-remapping controller. */
 struct hal_iommu_controller_state {
@@ -89,9 +103,11 @@ struct hal_iommu_controller_state {
 	volatile void* registers;
 	uintptr_t source_table_address;
 	uintptr_t command_queue_address;
+	uintptr_t fault_queue_address;
 	size_t table_allocation_size;
 	size_t source_table_size;
 	size_t command_queue_size;
+	size_t fault_queue_size;
 	uint64_t capabilities;
 	uint64_t extended_capabilities;
 	uint64_t control;
@@ -116,18 +132,22 @@ struct hal_iommu_controller_state {
 	volatile void* registers;
 	uintptr_t stream_table_address;
 	uintptr_t command_queue_address;
+	uintptr_t fault_queue_address;
 	size_t table_allocation_size;
 	size_t stream_table_size;
 	size_t command_queue_size;
+	size_t fault_queue_size;
 	uint64_t leaf_size_mask;
 	uint64_t address_mask;
 	uint32_t stream_count;
 	uint32_t command_queue_producer;
+	uint32_t fault_queue_consumer;
 	uint8_t io_address_bits;
 	uint8_t physical_address_bits;
 	uint8_t context_id_bits;
 	uint8_t source_id_bits;
 	uint8_t command_queue_log2_entries;
+	uint8_t fault_queue_log2_entries;
 	uint8_t stream_table_split;
 	bool stream_table_two_level;
 };
@@ -141,9 +161,11 @@ struct hal_iommu_controller_state {
 	volatile void* registers;
 	uintptr_t device_directory_address;
 	uintptr_t command_queue_address;
+	uintptr_t fault_queue_address;
 	size_t table_allocation_size;
 	size_t device_directory_size;
 	size_t command_queue_size;
+	size_t fault_queue_size;
 	uint64_t capabilities;
 	uint64_t leaf_size_mask;
 	uint64_t address_mask;
@@ -154,6 +176,7 @@ struct hal_iommu_controller_state {
 	uint8_t context_id_bits;
 	uint8_t source_id_bits;
 	uint8_t command_queue_log2_entries;
+	uint8_t fault_queue_log2_entries;
 	uint8_t device_directory_levels;
 	uint8_t device_context_size;
 };
@@ -184,6 +207,8 @@ struct hal_iommu_controller_state {
 	size_t source_capacity;
 	size_t live_spaces;
 	size_t invalidations;
+	struct hal_iommu_fault_record pending_fault;
+	bool fault_pending;
 };
 
 #else
@@ -253,6 +278,10 @@ bool hal_iommu_controller_init(struct hal_iommu_controller_state* controller,
 
 /* Disable one unused controller and release all controller-owned architectural memory. */
 void hal_iommu_controller_deinit(struct hal_iommu_controller_state* controller);
+
+/* Consume at most one pending controller fault. */
+enum hal_iommu_fault_poll_result hal_iommu_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault);
 
 /* Return whether one device access mask can be enforced exactly by the controller. */
 bool hal_iommu_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access);

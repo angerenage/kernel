@@ -9,6 +9,9 @@ bool aarch64_smmuv3_controller_init(struct hal_iommu_controller_state* controlle
 /* Disable an Arm SMMUv3 controller and release its resources. */
 void aarch64_smmuv3_controller_deinit(struct hal_iommu_controller_state* controller);
 
+enum hal_iommu_fault_poll_result aarch64_smmuv3_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault);
+
 /* Return whether SMMUv3 can enforce an access mask exactly. */
 bool aarch64_smmuv3_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access);
 

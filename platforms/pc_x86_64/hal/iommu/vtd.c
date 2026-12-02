@@ -30,6 +30,7 @@
 #define VTD_CAP_DRAIN_READS (1ull << 55u)
 #define VTD_CAP_DRAIN_WRITES (1ull << 54u)
 #define VTD_WAIT_LIMIT 1000000u
+#define VTD_FAULT_RECORD_PENDING (1ull << 63u)
 
 static void vtd_lock(struct hal_iommu_controller_state* controller) {
 	while (__atomic_exchange_n(&controller->operation_lock, 1u, __ATOMIC_ACQUIRE) != 0u)
@@ -236,6 +237,30 @@ void x86_vtd_controller_deinit(struct hal_iommu_controller_state* controller) {
 			struct pmm_extent){.address = controller->source_table_address, .size = controller->table_allocation_size});
 	controller->initialized = false;
 	vtd_unlock(controller);
+}
+
+enum hal_iommu_fault_poll_result x86_vtd_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault) {
+	if (controller == NULL || !controller->initialized || controller->kind != HAL_IOMMU_KIND_INTEL_VTD ||
+			out_fault == NULL)
+		return HAL_IOMMU_FAULT_FAILED;
+	size_t base = (size_t)((controller->capabilities >> 24u) & 0x3ffu) * 16u;
+	size_t count = (size_t)((controller->capabilities >> 40u) & 0xffu) + 1u;
+	for (size_t index = 0u; index < count; index++) {
+		size_t offset = base + index * 16u;
+		uint64_t high = vtd_read64(controller, offset + 8u);
+		if ((high & VTD_FAULT_RECORD_PENDING) == 0u) continue;
+		uint64_t low = vtd_read64(controller, offset);
+		*out_fault = (struct hal_iommu_fault_record){
+			.source_id = (uint32_t)(high & 0xffffu),
+			.address = low & ~0xfffull,
+			.reason = (high >> 32u) & 0xffu,
+			.flags = (high >> 62u) & 1u,
+		};
+		vtd_write64(controller, offset + 8u, VTD_FAULT_RECORD_PENDING);
+		return HAL_IOMMU_FAULT_RECORD;
+	}
+	return HAL_IOMMU_FAULT_EMPTY;
 }
 
 bool x86_vtd_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access) {

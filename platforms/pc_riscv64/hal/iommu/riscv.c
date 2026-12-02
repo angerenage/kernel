@@ -17,11 +17,16 @@
 #define RI_CQB 0x018u
 #define RI_CQH 0x020u
 #define RI_CQT 0x024u
+#define RI_FQB 0x028u
+#define RI_FQH 0x030u
+#define RI_FQT 0x034u
 #define RI_CQCSR 0x048u
 #define RI_FQCSR 0x04cu
 #define RI_PQCSR 0x050u
 #define RI_REGISTER_SPACE_SIZE 0x1000u
 #define RI_CQEN (1u << 0u)
+#define RI_FQEN (1u << 0u)
+#define RI_FQ_ERROR ((1u << 8u) | (1u << 9u))
 #define RI_CQON (1u << 16u)
 #define RI_CQBUSY (1u << 17u)
 #define RI_DDTP_BUSY (1ull << 4u)
@@ -29,6 +34,7 @@
 #define RI_DDTP_2LVL 3u
 #define RI_DDTP_3LVL 4u
 #define RI_QUEUE_LOG2 8u
+#define RI_FAULT_SIZE 32u
 #define RI_WAIT_LIMIT 1000000u
 #define RI_CMD_IOTINVAL 1u
 #define RI_CMD_IOFENCE 2u
@@ -256,7 +262,7 @@ static bool ri_source_valid(const struct hal_iommu_controller_state* c, uint32_t
 bool riscv_iommu_controller_init(struct hal_iommu_controller_state* c,
 		const struct hal_iommu_controller_descriptor* descriptor, struct hal_iommu_info* out_info) {
 	const struct pmm_info* pmm = pmm_info();
-	struct pmm_extent directory = {0}, commands = {0};
+	struct pmm_extent directory = {0}, commands = {0}, faults = {0};
 	if (c == NULL || descriptor == NULL || out_info == NULL || pmm == NULL ||
 			descriptor->kind != HAL_IOMMU_KIND_RISCV || descriptor->register_address == 0u ||
 			!iommu_pt_map_mmio(descriptor->register_address, RI_REGISTER_SPACE_SIZE))
@@ -282,14 +288,20 @@ bool riscv_iommu_controller_init(struct hal_iommu_controller_state* c,
 	if (!iommu_pt_allocate_table(allocation_size, &directory) ||
 			!iommu_pt_allocate_table(
 					allocation_size > ((size_t)16u << RI_QUEUE_LOG2) ? allocation_size : ((size_t)16u << RI_QUEUE_LOG2),
-					&commands))
+					&commands) ||
+			!iommu_pt_allocate_table(allocation_size > ((size_t)RI_FAULT_SIZE << RI_QUEUE_LOG2)
+											 ? allocation_size
+											 : ((size_t)RI_FAULT_SIZE << RI_QUEUE_LOG2),
+					&faults))
 		goto fail;
 	uint64_t address_mask = ((1ull << physical_bits) - 1u) & ~0xfffull;
-	if (((directory.address | commands.address) & ~address_mask) != 0u) goto fail;
+	if (((directory.address | commands.address | faults.address) & ~address_mask) != 0u) goto fail;
 	c->device_directory_address = directory.address;
 	c->device_directory_size = directory.size;
 	c->command_queue_address = commands.address;
 	c->command_queue_size = commands.size;
+	c->fault_queue_address = faults.address;
+	c->fault_queue_size = faults.size;
 	c->table_allocation_size = allocation_size;
 	c->capabilities = cap;
 	c->address_mask = address_mask;
@@ -298,6 +310,7 @@ bool riscv_iommu_controller_init(struct hal_iommu_controller_state* c,
 	c->context_id_bits = 20u;
 	c->device_context_size = (cap & (1ull << 22u)) != 0u ? 64u : 32u;
 	c->command_queue_log2_entries = RI_QUEUE_LOG2;
+	c->fault_queue_log2_entries = RI_QUEUE_LOG2;
 	for (uint8_t level = 0u; level < pt_levels; level++) c->leaf_size_mask |= 1ull << (12u + 9u * level);
 	if (!ri_disable_queues(c)) goto fail;
 	ri_write32(c, RI_FCTL, 0u);
@@ -306,6 +319,10 @@ bool riscv_iommu_controller_init(struct hal_iommu_controller_state* c,
 	ri_write32(c, RI_CQT, 0u);
 	ri_write32(c, RI_CQCSR, RI_CQEN);
 	if (!ri_wait32(c, RI_CQCSR, RI_CQON, RI_CQON)) goto fail;
+	ri_write64(c, RI_FQB, ((uint64_t)faults.address >> 2u) | (RI_QUEUE_LOG2 - 1u));
+	ri_write32(c, RI_FQH, 0u);
+	ri_write32(c, RI_FQCSR, RI_FQEN);
+	if (!ri_wait32(c, RI_FQCSR, RI_CQON, RI_CQON)) goto fail;
 	for (uint8_t mode = RI_DDTP_3LVL; mode >= RI_DDTP_1LVL; mode--) {
 		ri_write64(c, RI_DDTP, ((uint64_t)directory.address >> 2u) | mode);
 		if (ri_wait_ddtp(c) && (ri_read64(c, RI_DDTP) & 0xfu) == mode) {
@@ -324,6 +341,7 @@ bool riscv_iommu_controller_init(struct hal_iommu_controller_state* c,
 	return true;
 fail:
 	if (!ri_disable_queues(c)) hcf();
+	if (faults.size != 0u) (void)pmm_free(faults);
 	if (commands.size != 0u) (void)pmm_free(commands);
 	if (directory.size != 0u) (void)pmm_free(directory);
 	*c = (struct hal_iommu_controller_state){0};
@@ -335,9 +353,34 @@ void riscv_iommu_controller_deinit(struct hal_iommu_controller_state* c) {
 	ri_lock(c);
 	if (!ri_disable_queues(c)) hcf();
 	c->initialized = false;
+	(void)pmm_free((struct pmm_extent){c->fault_queue_address, c->fault_queue_size});
 	(void)pmm_free((struct pmm_extent){c->command_queue_address, c->command_queue_size});
 	(void)pmm_free((struct pmm_extent){c->device_directory_address, c->device_directory_size});
 	ri_unlock(c);
+}
+
+enum hal_iommu_fault_poll_result riscv_iommu_fault_poll(
+		struct hal_iommu_controller_state* c, struct hal_iommu_fault_record* out_fault) {
+	if (c == NULL || !c->initialized || out_fault == NULL || c->fault_queue_size == 0u) return HAL_IOMMU_FAULT_FAILED;
+	if ((ri_read32(c, RI_FQCSR) & RI_FQ_ERROR) != 0u) return HAL_IOMMU_FAULT_FAILED;
+	uint32_t entries = 1u << c->fault_queue_log2_entries;
+	uint32_t head = ri_read32(c, RI_FQH) & (entries - 1u);
+	uint32_t tail = ri_read32(c, RI_FQT) & (entries - 1u);
+	if (head == tail) return HAL_IOMMU_FAULT_EMPTY;
+	const uint64_t* queue = iommu_pt_phys_to_virt(c->fault_queue_address);
+	const uint64_t* record = queue + (size_t)head * 4u;
+	__asm__ volatile("fence r,r" : : : "memory");
+	uint64_t word0 = record[0];
+	uint64_t address = record[2];
+	uint64_t value2 = record[3];
+	*out_fault = (struct hal_iommu_fault_record){
+		.source_id = (uint32_t)(word0 >> 40u),
+		.address = address,
+		.reason = word0 & 0xfffu,
+		.flags = ((word0 >> 12u) & 0x0fffffffu) | (value2 != 0u ? (1ull << 63u) : 0u),
+	};
+	ri_write32(c, RI_FQH, (head + 1u) & (entries - 1u));
+	return HAL_IOMMU_FAULT_RECORD;
 }
 
 bool riscv_iommu_mapping_supported(const struct hal_iommu_controller_state* c, uint64_t access) {

@@ -19,6 +19,8 @@ extern void hal_iommu_mock_set_discovered_controllers(
 extern void hal_iommu_mock_reset_discovered_controllers(void);
 extern void hal_iommu_mock_fail_map_after(size_t successful_maps);
 extern void hal_iommu_mock_set_pci_route_failure(bool fail);
+extern void hal_iommu_mock_inject_fault(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record fault);
 extern bool dma_test_init_pmm(void);
 extern void mock_cache_reset(void);
 extern size_t mock_cache_dma_device_sync_count(void);
@@ -144,6 +146,32 @@ Test(dma, reported_fault_quarantines_source_and_retains_diagnostic) {
 	cr_assert_eq(fault.address, 0x12345000u);
 	cr_assert_eq(fault.reason, 7u);
 	cr_assert_eq(fault.flags, 2u);
+	cr_assert_eq(fault.sequence, 1u);
+	dma_binding_release(binding);
+	address_space_device_release(space);
+}
+
+Test(dma, polled_hardware_fault_quarantines_source_and_retains_diagnostic) {
+	dma_test_prepare();
+	cr_assert(dma_init());
+	dma_source_t source;
+	struct address_space* space;
+	struct dma_binding* binding;
+	cr_assert(dma_source_resolve(0x1000u, 6u, &source));
+	cr_assert(dma_address_space_create(source, &space));
+	cr_assert(dma_bind(source, space, &binding));
+	struct hal_iommu_controller_state* controller = dma_controller_state(0u);
+	cr_assert_not_null(controller);
+	hal_iommu_mock_inject_fault(controller,
+			(struct hal_iommu_fault_record){.source_id = 6u, .address = 0xabcdef000u, .reason = 9u, .flags = 3u});
+	dma_fault_poll();
+	cr_assert(dma_binding_is_faulted(binding));
+	struct dma_fault_info fault;
+	cr_assert(dma_fault_query(0u, &fault));
+	cr_assert_eq(fault.source, source);
+	cr_assert_eq(fault.address, 0xabcdef000u);
+	cr_assert_eq(fault.reason, 9u);
+	cr_assert_eq(fault.flags, 3u);
 	cr_assert_eq(fault.sequence, 1u);
 	dma_binding_release(binding);
 	address_space_device_release(space);

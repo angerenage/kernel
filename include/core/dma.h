@@ -83,6 +83,9 @@ bool dma_binding_is_quiesced(const struct dma_binding* binding);
 /* Quarantine an attached source and retain its fault diagnostic. */
 bool dma_fault_report(dma_source_t source, uint64_t address, uint64_t reason, uint64_t flags);
 
+/* Consume pending hardware faults and quarantine their attached sources. */
+void dma_fault_poll(void);
+
 /* Return the most recently retained fault for one controller. */
 bool dma_fault_query(uint32_t controller_index, struct dma_fault_info* out_fault);
 

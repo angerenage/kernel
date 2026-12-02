@@ -132,6 +132,10 @@ bool hal_iommu_controller_init(struct hal_iommu_controller_state* controller,
 void hal_iommu_controller_deinit(struct hal_iommu_controller_state* controller) {
 	riscv_iommu_controller_deinit(controller);
 }
+enum hal_iommu_fault_poll_result hal_iommu_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault) {
+	return riscv_iommu_fault_poll(controller, out_fault);
+}
 bool hal_iommu_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access) {
 	return riscv_iommu_mapping_supported(controller, access);
 }

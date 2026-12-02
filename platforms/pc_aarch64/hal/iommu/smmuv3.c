@@ -24,7 +24,11 @@
 #define SMMU_CMDQ_BASE 0x090u
 #define SMMU_CMDQ_PROD 0x098u
 #define SMMU_CMDQ_CONS 0x09cu
+#define SMMU_EVENTQ_BASE 0x0a0u
+#define SMMU_EVENTQ_PROD 0x0a8u
+#define SMMU_EVENTQ_CONS 0x0acu
 #define SMMU_CR0_SMMUEN (1u << 0u)
+#define SMMU_CR0_EVENTQEN (1u << 2u)
 #define SMMU_CR0_CMDQEN (1u << 3u)
 #define SMMU_GBPA_UPDATE (1u << 31u)
 #define SMMU_GBPA_ABORT (1u << 20u)
@@ -38,6 +42,7 @@
 #define SMMU_REGISTER_SPACE_SIZE 0x1000u
 #define SMMU_DESIRED_QUEUE_LOG2_ENTRIES 8u
 #define SMMU_COMMAND_SIZE 16u
+#define SMMU_EVENT_SIZE 32u
 #define SMMU_STE_SIZE 64u
 #define SMMU_L2_STREAM_BITS 8u
 #define SMMU_WAIT_LIMIT 1000000u
@@ -209,7 +214,7 @@ static void smmu_reclaim_stream_table(struct hal_iommu_controller_state* control
 bool aarch64_smmuv3_controller_init(struct hal_iommu_controller_state* controller,
 		const struct hal_iommu_controller_descriptor* descriptor, struct hal_iommu_info* out_info) {
 	const struct pmm_info* pmm = pmm_info();
-	struct pmm_extent streams = {0}, commands = {0};
+	struct pmm_extent streams = {0}, commands = {0}, events = {0};
 	if (controller == NULL || descriptor == NULL || out_info == NULL || pmm == NULL ||
 			descriptor->kind != HAL_IOMMU_KIND_ARM_SMMUV3 || descriptor->register_address == 0u ||
 			!iommu_pt_map_mmio(descriptor->register_address, SMMU_REGISTER_SPACE_SIZE))
@@ -234,13 +239,21 @@ bool aarch64_smmuv3_controller_init(struct hal_iommu_controller_state* controlle
 	if (command_log2 > SMMU_DESIRED_QUEUE_LOG2_ENTRIES) command_log2 = SMMU_DESIRED_QUEUE_LOG2_ENTRIES;
 	size_t command_size = (size_t)SMMU_COMMAND_SIZE << command_log2;
 	if (command_size < pmm->allocation_granule) command_size = pmm->allocation_granule;
-	if (!iommu_pt_allocate_table(stream_size, &streams) || !iommu_pt_allocate_table(command_size, &commands)) goto fail;
+	uint8_t event_log2 = (uint8_t)((idr1 >> 16u) & 0x1fu);
+	if (event_log2 > SMMU_DESIRED_QUEUE_LOG2_ENTRIES) event_log2 = SMMU_DESIRED_QUEUE_LOG2_ENTRIES;
+	size_t event_size = (size_t)SMMU_EVENT_SIZE << event_log2;
+	if (event_size < pmm->allocation_granule) event_size = pmm->allocation_granule;
+	if (!iommu_pt_allocate_table(stream_size, &streams) || !iommu_pt_allocate_table(command_size, &commands) ||
+			!iommu_pt_allocate_table(event_size, &events))
+		goto fail;
 	uint64_t address_mask = ((1ull << physical_bits) - 1u) & ~0xfffull;
-	if (((streams.address | commands.address) & ~address_mask) != 0u) goto fail;
+	if (((streams.address | commands.address | events.address) & ~address_mask) != 0u) goto fail;
 	controller->stream_table_address = streams.address;
 	controller->stream_table_size = streams.size;
 	controller->command_queue_address = commands.address;
 	controller->command_queue_size = commands.size;
+	controller->fault_queue_address = events.address;
+	controller->fault_queue_size = events.size;
 	controller->table_allocation_size = pmm->allocation_granule > 16384u ? pmm->allocation_granule : 16384u;
 	controller->leaf_size_mask = (1ull << 12u) | (1ull << 21u) | (1ull << 30u);
 	controller->address_mask = address_mask;
@@ -249,6 +262,7 @@ bool aarch64_smmuv3_controller_init(struct hal_iommu_controller_state* controlle
 	controller->context_id_bits = (idr0 & (1u << 18u)) != 0u ? 16u : 8u;
 	controller->source_id_bits = sid_bits;
 	controller->command_queue_log2_entries = command_log2;
+	controller->fault_queue_log2_entries = event_log2;
 	controller->stream_table_split = SMMU_L2_STREAM_BITS;
 	controller->stream_table_two_level = two_level;
 	if (!smmu_update_cr0(controller, 0u)) goto fail;
@@ -260,13 +274,16 @@ bool aarch64_smmuv3_controller_init(struct hal_iommu_controller_state* controlle
 	smmu_write64(controller, SMMU_CMDQ_BASE, commands.address | SMMU_BASE_RA | command_log2);
 	smmu_write32(controller, SMMU_CMDQ_PROD, 0u);
 	smmu_write32(controller, SMMU_CMDQ_CONS, 0u);
+	smmu_write64(controller, SMMU_EVENTQ_BASE, events.address | SMMU_BASE_RA | event_log2);
+	smmu_write32(controller, SMMU_EVENTQ_PROD, 0u);
+	smmu_write32(controller, SMMU_EVENTQ_CONS, 0u);
 	smmu_write32(controller, SMMU_GBPA, SMMU_GBPA_UPDATE | SMMU_GBPA_ABORT);
 	for (size_t attempt = 0u;
 			attempt < SMMU_WAIT_LIMIT && (smmu_read32(controller, SMMU_GBPA) & SMMU_GBPA_UPDATE) != 0u;
 			attempt++)
 		__asm__ volatile("yield" : : : "memory");
 	if ((smmu_read32(controller, SMMU_GBPA) & SMMU_GBPA_UPDATE) != 0u) goto fail;
-	if (!smmu_update_cr0(controller, SMMU_CR0_CMDQEN | SMMU_CR0_SMMUEN)) hcf();
+	if (!smmu_update_cr0(controller, SMMU_CR0_EVENTQEN | SMMU_CR0_CMDQEN | SMMU_CR0_SMMUEN)) hcf();
 	if (!smmu_queue(controller, (struct smmu_command){.word = {SMMU_CMD_CFGI_ALL, 31u}}) || !smmu_complete(controller))
 		hcf();
 	controller->initialized = true;
@@ -282,6 +299,7 @@ bool aarch64_smmuv3_controller_init(struct hal_iommu_controller_state* controlle
 	return true;
 fail:
 	if (!smmu_update_cr0(controller, 0u)) hcf();
+	if (events.size != 0u) (void)pmm_free(events);
 	if (commands.size != 0u) (void)pmm_free(commands);
 	if (streams.size != 0u) (void)pmm_free(streams);
 	*controller = (struct hal_iommu_controller_state){0};
@@ -301,8 +319,39 @@ void aarch64_smmuv3_controller_deinit(struct hal_iommu_controller_state* control
 				(void)pmm_free((struct pmm_extent){(uintptr_t)(l1[i] & ~0x3full), controller->table_allocation_size});
 	}
 	(void)pmm_free((struct pmm_extent){controller->command_queue_address, controller->command_queue_size});
+	(void)pmm_free((struct pmm_extent){controller->fault_queue_address, controller->fault_queue_size});
 	(void)pmm_free((struct pmm_extent){controller->stream_table_address, controller->stream_table_size});
 	smmu_unlock(controller);
+}
+
+enum hal_iommu_fault_poll_result aarch64_smmuv3_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault) {
+	if (controller == NULL || !controller->initialized || out_fault == NULL || controller->fault_queue_size == 0u)
+		return HAL_IOMMU_FAULT_FAILED;
+	uint32_t entries = 1u << controller->fault_queue_log2_entries;
+	uint32_t mask = (entries << 1u) - 1u;
+	uint32_t producer = smmu_read32(controller, SMMU_EVENTQ_PROD);
+	uint32_t consumer = smmu_read32(controller, SMMU_EVENTQ_CONS);
+	if (((producer ^ consumer) & (1u << 31u)) != 0u) return HAL_IOMMU_FAULT_FAILED;
+	producer &= mask;
+	consumer &= mask;
+	if (producer == consumer) return HAL_IOMMU_FAULT_EMPTY;
+	const uint64_t* queue = iommu_pt_phys_to_virt(controller->fault_queue_address);
+	const uint64_t* event = queue + (size_t)(consumer & (entries - 1u)) * 4u;
+	__asm__ volatile("dsb oshld" : : : "memory");
+	uint64_t word0 = event[0];
+	uint64_t word1 = event[1];
+	uint64_t address = event[2];
+	*out_fault = (struct hal_iommu_fault_record){
+		.source_id = (uint32_t)(word0 >> 32u),
+		.address = address,
+		.reason = word0 & 0xffu,
+		.flags = word1,
+	};
+	consumer = (consumer + 1u) & mask;
+	controller->fault_queue_consumer = consumer;
+	smmu_write32(controller, SMMU_EVENTQ_CONS, consumer);
+	return HAL_IOMMU_FAULT_RECORD;
 }
 
 bool aarch64_smmuv3_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access) {

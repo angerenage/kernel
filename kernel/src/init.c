@@ -222,6 +222,7 @@ static void boot_ap_wait_tick(void* ctx) {
 static void boot_clock_tick(void* ctx) {
 	(void)ctx;
 
+	dma_fault_poll();
 	sched_tick();
 	for (size_t i = 0; i < cpu_count(); i++) {
 		struct cpu* cpu = cpu_by_index(i);

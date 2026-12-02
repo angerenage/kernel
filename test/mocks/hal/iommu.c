@@ -74,6 +74,12 @@ void hal_iommu_mock_fail_map_after(size_t successful_maps) {
 	mock_map_fail_after = successful_maps;
 }
 
+void hal_iommu_mock_inject_fault(struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record fault) {
+	if (controller == NULL || !controller->initialized) return;
+	controller->pending_fault = fault;
+	controller->fault_pending = true;
+}
+
 size_t hal_iommu_controller_count(void) {
 	if (!mock_discovery_initialized) mock_discovery_reset_defaults();
 	return mock_discovered_controller_count;
@@ -159,6 +165,15 @@ void hal_iommu_controller_deinit(struct hal_iommu_controller_state* controller) 
 	if (controller->source_count != 0u) return;
 	free(controller->source_entries);
 	*controller = (struct hal_iommu_controller_state){0};
+}
+
+enum hal_iommu_fault_poll_result hal_iommu_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault) {
+	if (controller == NULL || !controller->initialized || out_fault == NULL) return HAL_IOMMU_FAULT_FAILED;
+	if (!controller->fault_pending) return HAL_IOMMU_FAULT_EMPTY;
+	*out_fault = controller->pending_fault;
+	controller->fault_pending = false;
+	return HAL_IOMMU_FAULT_RECORD;
 }
 
 bool hal_iommu_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access) {

@@ -135,6 +135,19 @@ void hal_iommu_controller_deinit(struct hal_iommu_controller_state* controller) 
 	}
 }
 
+enum hal_iommu_fault_poll_result hal_iommu_fault_poll(
+		struct hal_iommu_controller_state* controller, struct hal_iommu_fault_record* out_fault) {
+	if (controller == NULL) return HAL_IOMMU_FAULT_FAILED;
+	switch (controller->kind) {
+	case HAL_IOMMU_KIND_INTEL_VTD:
+		return x86_vtd_fault_poll(controller, out_fault);
+	case HAL_IOMMU_KIND_AMD:
+		return x86_amd_iommu_fault_poll(controller, out_fault);
+	default:
+		return HAL_IOMMU_FAULT_FAILED;
+	}
+}
+
 bool hal_iommu_mapping_supported(const struct hal_iommu_controller_state* controller, uint64_t access) {
 	if (controller == NULL) return false;
 	switch (controller->kind) {
