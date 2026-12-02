@@ -27,14 +27,17 @@ enum file_kind {
 };
 
 struct libc_file {
+	struct libc_file* next_open;
 	enum file_kind kind;
 	cap_id_t capability;
 	uint64_t offset;
+	size_t active_operations;
 	bool readable;
 	bool writable;
 	bool end_of_file;
 	bool error;
 	bool locked;
+	bool closing;
 };
 
 struct file_mode {
@@ -65,6 +68,21 @@ FILE* stdin = &standard_input;
 FILE* stdout = &standard_output;
 FILE* stderr = &standard_error;
 
+static FILE* open_files;
+static bool open_files_locked;
+
+static void open_files_lock(void) {
+	while (__atomic_test_and_set(&open_files_locked, __ATOMIC_ACQUIRE)) __asm__ volatile("" ::: "memory");
+}
+
+static void open_files_unlock(void) {
+	__atomic_clear(&open_files_locked, __ATOMIC_RELEASE);
+}
+
+static bool file_is_standard(const FILE* stream) {
+	return stream == &standard_input || stream == &standard_output || stream == &standard_error;
+}
+
 static void file_lock(FILE* stream) {
 	while (__atomic_test_and_set(&stream->locked, __ATOMIC_ACQUIRE)) __asm__ volatile("" ::: "memory");
 }
@@ -72,6 +90,68 @@ static void file_lock(FILE* stream) {
 static void file_unlock(FILE* stream) {
 	__atomic_clear(&stream->locked, __ATOMIC_RELEASE);
 }
+
+static bool file_operation_begin(FILE* stream) {
+	FILE* current;
+
+	if (stream == NULL) return false;
+	if (file_is_standard(stream)) {
+		file_lock(stream);
+		return true;
+	}
+	open_files_lock();
+	for (current = open_files; current != NULL && current != stream; current = current->next_open) {
+	}
+	if (current == NULL || current->closing || current->active_operations == SIZE_MAX) {
+		open_files_unlock();
+		return false;
+	}
+	current->active_operations++;
+	open_files_unlock();
+	file_lock(current);
+	return true;
+}
+
+static void file_operation_end(FILE* stream) {
+	file_unlock(stream);
+	if (file_is_standard(stream)) return;
+	open_files_lock();
+	stream->active_operations--;
+	open_files_unlock();
+}
+
+static void file_register(FILE* stream) {
+	open_files_lock();
+	stream->next_open = open_files;
+	open_files = stream;
+	open_files_unlock();
+}
+
+#ifdef RUNTIME_STDIO_TEST
+size_t runtime_stdio_active_operations(FILE* stream) {
+	size_t active = 0u;
+	FILE* current;
+
+	open_files_lock();
+	for (current = open_files; current != NULL && current != stream; current = current->next_open) {
+	}
+	if (current != NULL) active = current->active_operations;
+	open_files_unlock();
+	return active;
+}
+
+bool runtime_stdio_is_closing(FILE* stream) {
+	bool closing = false;
+	FILE* current;
+
+	open_files_lock();
+	for (current = open_files; current != NULL && current != stream; current = current->next_open) {
+	}
+	if (current != NULL) closing = current->closing;
+	open_files_unlock();
+	return closing;
+}
+#endif
 
 static bool call_succeeded(struct filesystem_call_result result) {
 	return result.transport_status == SYSCALL_STATUS_OK && result.status == FILESYSTEM_STATUS_OK;
@@ -175,23 +255,45 @@ cleanup:
 			stream = NULL;
 		}
 	}
+	if (stream != NULL) file_register(stream);
 	return stream;
 }
 
 int fclose(FILE* stream) {
 	cap_id_t capability;
 	syscall_status_t status;
+	FILE** cursor;
 
 	if (stream == NULL) return EOF;
-	file_lock(stream);
-	if (stream->kind != FILE_KIND_VFS || stream->capability == CAP_ID_INVALID) {
+	if (file_is_standard(stream)) {
+		file_lock(stream);
 		stream->error = true;
 		file_unlock(stream);
 		return EOF;
 	}
+	open_files_lock();
+	for (cursor = &open_files; *cursor != NULL && *cursor != stream; cursor = &(*cursor)->next_open) {
+	}
+	if (*cursor == NULL || stream->closing) {
+		open_files_unlock();
+		return EOF;
+	}
+	stream->closing = true;
+	open_files_unlock();
+	for (;;) {
+		open_files_lock();
+		if (stream->active_operations == 0u) {
+			for (cursor = &open_files; *cursor != stream; cursor = &(*cursor)->next_open) {
+			}
+			*cursor = stream->next_open;
+			open_files_unlock();
+			break;
+		}
+		open_files_unlock();
+		__asm__ volatile("" ::: "memory");
+	}
 	capability = stream->capability;
 	stream->capability = CAP_ID_INVALID;
-	file_unlock(stream);
 	status = cap_drop(capability);
 	free(stream);
 	return status == SYSCALL_STATUS_OK ? 0 : EOF;
@@ -223,16 +325,16 @@ size_t fread(void* restrict buffer, size_t size, size_t count, FILE* restrict st
 
 	if (stream == NULL) return 0u;
 	if (size == 0u || count == 0u) return 0u;
-	file_lock(stream);
+	if (!file_operation_begin(stream)) return 0u;
 	if (buffer == NULL || !stream->readable || count > SIZE_MAX / size) {
 		stream->error = true;
-		file_unlock(stream);
+		file_operation_end(stream);
 		return 0u;
 	}
 	total = size * count;
 	if (stream->kind == FILE_KIND_VFS && total > UINT64_MAX - stream->offset) {
 		stream->error = true;
-		file_unlock(stream);
+		file_operation_end(stream);
 		return 0u;
 	}
 	while (completed < total && !stream->error) {
@@ -249,7 +351,7 @@ size_t fread(void* restrict buffer, size_t size, size_t count, FILE* restrict st
 		completed += transferred;
 		if (stream->kind == FILE_KIND_VFS) stream->offset += transferred;
 	}
-	file_unlock(stream);
+	file_operation_end(stream);
 	return completed / size;
 }
 
@@ -284,16 +386,16 @@ size_t fwrite(const void* restrict buffer, size_t size, size_t count, FILE* rest
 
 	if (stream == NULL) return 0u;
 	if (size == 0u || count == 0u) return 0u;
-	file_lock(stream);
+	if (!file_operation_begin(stream)) return 0u;
 	if (buffer == NULL || !stream->writable || count > SIZE_MAX / size) {
 		stream->error = true;
-		file_unlock(stream);
+		file_operation_end(stream);
 		return 0u;
 	}
 	total = size * count;
 	if (stream->kind == FILE_KIND_VFS && total > UINT64_MAX - stream->offset) {
 		stream->error = true;
-		file_unlock(stream);
+		file_operation_end(stream);
 		return 0u;
 	}
 	while (completed < total && !stream->error) {
@@ -306,36 +408,33 @@ size_t fwrite(const void* restrict buffer, size_t size, size_t count, FILE* rest
 		completed += transferred;
 		if (stream->kind == FILE_KIND_VFS) stream->offset += transferred;
 	}
-	file_unlock(stream);
+	file_operation_end(stream);
 	return completed / size;
 }
 
 int feof(FILE* stream) {
 	bool result;
 
-	if (stream == NULL) return 0;
-	file_lock(stream);
+	if (!file_operation_begin(stream)) return 0;
 	result = stream->end_of_file;
-	file_unlock(stream);
+	file_operation_end(stream);
 	return result ? 1 : 0;
 }
 
 int ferror(FILE* stream) {
 	bool result;
 
-	if (stream == NULL) return 1;
-	file_lock(stream);
+	if (!file_operation_begin(stream)) return 1;
 	result = stream->error;
-	file_unlock(stream);
+	file_operation_end(stream);
 	return result ? 1 : 0;
 }
 
 void clearerr(FILE* stream) {
-	if (stream == NULL) return;
-	file_lock(stream);
+	if (!file_operation_begin(stream)) return;
 	stream->end_of_file = false;
 	stream->error = false;
-	file_unlock(stream);
+	file_operation_end(stream);
 }
 
 static bool seek_offset(uint64_t base, long offset, uint64_t* result) {
@@ -355,8 +454,7 @@ int fseek(FILE* stream, long offset, int origin) {
 	uint64_t base;
 	uint64_t position;
 
-	if (stream == NULL) return EOF;
-	file_lock(stream);
+	if (!file_operation_begin(stream)) return EOF;
 	if (stream->kind != FILE_KIND_VFS || stream->capability == CAP_ID_INVALID) goto error;
 	switch (origin) {
 	case SEEK_SET:
@@ -375,20 +473,19 @@ int fseek(FILE* stream, long offset, int origin) {
 	if (!seek_offset(base, offset, &position)) goto error;
 	stream->offset = position;
 	stream->end_of_file = false;
-	file_unlock(stream);
+	file_operation_end(stream);
 	return 0;
 
 error:
 	stream->error = true;
-	file_unlock(stream);
+	file_operation_end(stream);
 	return EOF;
 }
 
 long ftell(FILE* stream) {
 	long result;
 
-	if (stream == NULL) return -1l;
-	file_lock(stream);
+	if (!file_operation_begin(stream)) return -1l;
 	if (stream->kind != FILE_KIND_VFS || stream->capability == CAP_ID_INVALID || stream->offset > LONG_MAX) {
 		stream->error = true;
 		result = -1l;
@@ -396,13 +493,18 @@ long ftell(FILE* stream) {
 	else {
 		result = (long)stream->offset;
 	}
-	file_unlock(stream);
+	file_operation_end(stream);
 	return result;
 }
 
 int fflush(FILE* stream) {
 	if (stream == NULL) return 0;
-	file_lock(stream);
-	file_unlock(stream);
+	if (!file_operation_begin(stream)) return EOF;
+	if (!stream->writable || (stream->kind == FILE_KIND_VFS && stream->capability == CAP_ID_INVALID)) {
+		stream->error = true;
+		file_operation_end(stream);
+		return EOF;
+	}
+	file_operation_end(stream);
 	return 0;
 }

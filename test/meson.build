@@ -3,6 +3,11 @@ device_manager_test_inc = include_directories(
 	'../userspace/include',
 	'../userspace/programs/device_manager/include',
 )
+userspace_stdio_test_inc = include_directories(
+	'../include/libc',
+	'../userspace/include',
+	'../userspace/programs/vfs/include',
+)
 criterion = dependency('criterion', native: true, required: true)
 threads = dependency('threads', native: true)
 
@@ -669,6 +674,21 @@ test_suites = [
 		),
 		'link_with': base_test_lib,
 		'include_directories': [device_manager_test_inc],
+		'suites': ['unit', 'userspace'],
+	},
+	{
+		'name': 'userspace_stdio',
+		'sources': files(
+			'userspace_stdio_test.c',
+			'../userspace/runtime/stdio.c',
+		),
+		'link_with': [],
+		'include_directories': [userspace_stdio_test_inc],
+		'c_args': [
+			'-UBASE_STDLIB_RENAME_ALLOC',
+			'-fno-builtin',
+			'-DRUNTIME_STDIO_TEST=1',
+		],
 		'suites': ['unit', 'userspace'],
 	},
 	{
