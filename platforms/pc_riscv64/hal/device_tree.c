@@ -1,5 +1,7 @@
 #include <stddef.h>
+#include <string.h>
 
+#include <firmware/dt.h>
 #include <hal/device_tree.h>
 
 #include "cache.h"
@@ -17,9 +19,28 @@ static size_t device_tree_append(size_t (*provider)(struct hal_device_tree_consu
 	return added > SIZE_MAX - count ? SIZE_MAX : count + added;
 }
 
+static size_t riscv64_cpu_description_consumed_nodes(struct hal_device_tree_consumed_node* nodes, size_t capacity) {
+	size_t count = 0u;
+
+	for (struct dt_node node = dt_node_child(dt_root()); dt_node_valid(node); node = dt_node_next(node)) {
+		const char* name = dt_node_name(node);
+
+		if (name == NULL || (strcmp(name, "cpus") != 0 && strncmp(name, "cpus@", 5u) != 0)) continue;
+		if (nodes != NULL && count < capacity) {
+			nodes[count] = (struct hal_device_tree_consumed_node){
+				.node = node,
+				.kind = HAL_DEVICE_TREE_REFERENCE_UNSUPPORTED,
+			};
+		}
+		count++;
+	}
+	return count;
+}
+
 size_t hal_device_tree_consumed_nodes(struct hal_device_tree_consumed_node* nodes, size_t capacity) {
 	size_t count = 0u;
 
+	count = device_tree_append(riscv64_cpu_description_consumed_nodes, nodes, capacity, count);
 	count = device_tree_append(riscv64_plic_device_tree_consumed_nodes, nodes, capacity, count);
 	count = device_tree_append(riscv64_aplic_device_tree_consumed_nodes, nodes, capacity, count);
 	count = device_tree_append(riscv64_imsic_device_tree_consumed_nodes, nodes, capacity, count);

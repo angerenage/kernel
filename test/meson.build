@@ -806,6 +806,15 @@ if build_machine.cpu_family() == 'x86_64'
 			'suites': ['unit', 'platform'],
 		},
 		{
+			'name': 'riscv64_device_tree_consumption',
+			'sources': files(
+				'platform/riscv64/device_tree_consumption_test.c',
+				'../platforms/pc_riscv64/hal/device_tree.c',
+			),
+			'link_with': base_test_lib,
+			'suites': ['unit', 'platform', 'firmware'],
+		},
+		{
 			'name': 'x86_64_userspace',
 			'sources': files(
 				'platform/x86_64/userspace_test.c',
