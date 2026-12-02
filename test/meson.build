@@ -8,6 +8,7 @@ userspace_stdio_test_inc = include_directories(
 	'../userspace/include',
 	'../userspace/programs/vfs/include',
 )
+runtime_heap_test_inc = include_directories('../userspace/include')
 criterion = dependency('criterion', native: true, required: true)
 threads = dependency('threads', native: true)
 
@@ -689,6 +690,20 @@ test_suites = [
 			'-fno-builtin',
 			'-DRUNTIME_STDIO_TEST=1',
 		],
+		'suites': ['unit', 'userspace'],
+	},
+	{
+		'name': 'runtime_heap',
+		'sources': files(
+			'runtime_heap_test.c',
+			'../base/libc/heap.c',
+			'../base/libc/math.c',
+			'../userspace/base/heap.c',
+			'../userspace/runtime/heap.c',
+		),
+		'link_with': [],
+		'include_directories': [runtime_heap_test_inc],
+		'c_args': ['-DRUNTIME_HEAP_TEST=1'],
 		'suites': ['unit', 'userspace'],
 	},
 	{
