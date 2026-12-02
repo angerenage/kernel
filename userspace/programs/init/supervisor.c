@@ -325,6 +325,9 @@ static bool use_terminal_output(void) {
 	};
 	struct registry_service_handle terminal = {.capability = CAP_ID_INVALID};
 	cap_id_t output_cap = CAP_ID_INVALID;
+	cap_id_t previous_input;
+	cap_id_t previous_output;
+	cap_id_t previous_error;
 	enum registry_status status;
 
 	status = registry_acquire(&query, TERMINAL_SERVICE_NAME, &terminal).status;
@@ -338,7 +341,8 @@ static bool use_terminal_output(void) {
 		printf("init: terminal output rights reduction failed\n");
 		return false;
 	}
-	display_set_standard_streams(CAP_ID_INVALID, output_cap, output_cap);
+	(void)display_exchange_standard_streams(
+			CAP_ID_INVALID, output_cap, output_cap, &previous_input, &previous_output, &previous_error);
 	return true;
 }
 
@@ -1083,7 +1087,7 @@ int supervisor_run(const struct init_state* init) {
 				terminal_started = false;
 				terminal_ready = false;
 				terminal_available = false;
-				display_set_standard_streams(CAP_ID_INVALID, init->serial_stream_cap, init->serial_stream_cap);
+				(void)display_set_standard_streams(CAP_ID_INVALID, init->serial_stream_cap, init->serial_stream_cap);
 				break;
 			case SUPERVISED_TTY_SESSION:
 				tty_session_started = false;

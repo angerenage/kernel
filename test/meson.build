@@ -707,6 +707,20 @@ test_suites = [
 		'suites': ['unit', 'userspace'],
 	},
 	{
+		'name': 'runtime_capability_state',
+		'sources': files(
+			'runtime_capability_state_test.c',
+			'../base/libc/string/strlcpy.c',
+			'../userspace/runtime/filesystem.c',
+			'../userspace/runtime/registry.c',
+			'../userspace/system/display.c',
+		),
+		'link_with': [],
+		'include_directories': [runtime_heap_test_inc],
+		'c_args': ['-DRUNTIME_CAPABILITY_STATE_TEST=1'],
+		'suites': ['unit', 'userspace'],
+	},
+	{
 		'name': 'firmware_storage',
 		'sources': files(
 			'firmware_storage_test.c',

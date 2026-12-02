@@ -7,8 +7,11 @@
 #include <base/process.h>
 #include <base/syscall.h>
 
-/* Registry service capability installed from process_startup_info by _start. */
-extern cap_id_t registry_cap_id;
+/* Take ownership of the registry capability and drop the previously installed grant. */
+syscall_status_t registry_set_capability(cap_id_t registry_cap);
+
+/* Return the borrowed registry capability ID valid until the next replacement. */
+cap_id_t registry_get_capability(void);
 
 #define REGISTRY_SERVICE_OBJECT_ID 1u
 

@@ -6,13 +6,34 @@
 #include <runtime/filesystem.h>
 
 static cap_id_t working_directory_cap = CAP_ID_INVALID;
+static bool working_directory_locked;
 
-void filesystem_set_working_directory(cap_id_t directory_cap) {
+static void working_directory_lock(void) {
+	while (__atomic_test_and_set(&working_directory_locked, __ATOMIC_ACQUIRE)) __asm__ volatile("" ::: "memory");
+}
+
+static void working_directory_unlock(void) {
+	__atomic_clear(&working_directory_locked, __ATOMIC_RELEASE);
+}
+
+syscall_status_t filesystem_set_working_directory(cap_id_t directory_cap) {
+	cap_id_t previous;
+
+	working_directory_lock();
+	previous = working_directory_cap;
 	working_directory_cap = directory_cap;
+	working_directory_unlock();
+	if (previous == CAP_ID_INVALID || previous == directory_cap) return SYSCALL_STATUS_OK;
+	return cap_drop(previous);
 }
 
 cap_id_t filesystem_get_working_directory(void) {
-	return working_directory_cap;
+	cap_id_t capability;
+
+	working_directory_lock();
+	capability = working_directory_cap;
+	working_directory_unlock();
+	return capability;
 }
 
 static struct filesystem_call_result result(enum filesystem_status status, syscall_status_t transport_status) {

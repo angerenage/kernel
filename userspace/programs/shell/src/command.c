@@ -240,6 +240,9 @@ bool shell_execute_line(struct shell* shell, const char* line, size_t size) {
 	cap_id_t original_input = CAP_ID_INVALID;
 	cap_id_t original_output = CAP_ID_INVALID;
 	cap_id_t original_error = CAP_ID_INVALID;
+	cap_id_t replaced_input;
+	cap_id_t replaced_output;
+	cap_id_t replaced_error;
 	char** argv;
 	size_t argc;
 	bool success = true;
@@ -300,9 +303,12 @@ bool shell_execute_line(struct shell* shell, const char* line, size_t size) {
 			return true;
 		}
 		display_get_standard_streams(&original_input, &original_output, &original_error);
-		display_set_standard_streams(redirects.input_changed ? redirects.input : original_input,
+		(void)display_exchange_standard_streams(redirects.input_changed ? redirects.input : original_input,
 				redirects.output_changed ? redirects.output : original_output,
-				original_error);
+				original_error,
+				&original_input,
+				&original_output,
+				&original_error);
 		redirected = true;
 	}
 
@@ -313,7 +319,8 @@ bool shell_execute_line(struct shell* shell, const char* line, size_t size) {
 
 cleanup:
 	if (redirected) {
-		display_set_standard_streams(original_input, original_output, original_error);
+		(void)display_exchange_standard_streams(
+				original_input, original_output, original_error, &replaced_input, &replaced_output, &replaced_error);
 		clearerr(stdin);
 		clearerr(stdout);
 		if (!shell_redirect_finish()) {

@@ -191,13 +191,15 @@ bool shell_execute_pipeline(struct shell* shell, const struct shell_pipeline* pi
 		const struct shell_command* command = &pipeline->commands[i];
 		if (!stages[i].builtin) continue;
 		cap_id_t input, output, error;
-		display_get_standard_streams(&input, &output, &error);
-		display_set_standard_streams(stages[i].input, stages[i].output, error);
+		cap_id_t replaced_input, replaced_output, replaced_error;
+		display_get_standard_streams(NULL, NULL, &error);
+		(void)display_exchange_standard_streams(stages[i].input, stages[i].output, error, &input, &output, &error);
 		clearerr(stdin);
 		clearerr(stdout);
 		bool handled = false;
 		bool result = shell_execute_builtin(shell, command, &handled);
-		display_set_standard_streams(input, output, error);
+		(void)display_exchange_standard_streams(
+				input, output, error, &replaced_input, &replaced_output, &replaced_error);
 		clearerr(stdin);
 		clearerr(stdout);
 		drop_stage_ends(pairs, i, count);

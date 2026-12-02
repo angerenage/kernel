@@ -6,10 +6,14 @@
 #include <base/display.h>
 #include <base/syscall.h>
 
-/* Install the standard Stream capabilities extracted from process_startup_info. */
-void display_set_standard_streams(cap_id_t stdin_cap, cap_id_t stdout_cap, cap_id_t stderr_cap);
+/* Take ownership of standard Stream capabilities and drop grants that are no longer installed. */
+syscall_status_t display_set_standard_streams(cap_id_t stdin_cap, cap_id_t stdout_cap, cap_id_t stderr_cap);
 
-/* Read the installed standard Stream capability IDs without transferring ownership. */
+/* Atomically install Stream capabilities and transfer ownership of the previous IDs to the caller. */
+syscall_status_t display_exchange_standard_streams(cap_id_t stdin_cap, cap_id_t stdout_cap, cap_id_t stderr_cap,
+		cap_id_t* out_stdin_cap, cap_id_t* out_stdout_cap, cap_id_t* out_stderr_cap);
+
+/* Read borrowed Stream capability IDs that remain valid until the next replacement. */
 void display_get_standard_streams(cap_id_t* out_stdin_cap, cap_id_t* out_stdout_cap, cap_id_t* out_stderr_cap);
 
 /* Read from the process standard input Stream. */

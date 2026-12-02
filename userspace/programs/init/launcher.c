@@ -100,7 +100,7 @@ static syscall_status_t delegate_output_stream(
 		status = SYSCALL_STATUS_FAILED;
 		goto cleanup;
 	}
-	if (registry_cap_id == CAP_ID_INVALID) {
+	if (registry_get_capability() == CAP_ID_INVALID) {
 		status = cap_delegate(init->serial_stream_cap, target, rights, out_capability);
 		goto cleanup;
 	}
@@ -371,7 +371,7 @@ bool bootstrap_launch_registry(struct init_state* init) {
 	if (status != SYSCALL_STATUS_OK || message.sender != registry_pid || message.payload.args[0] == CAP_ID_INVALID)
 		return false;
 	init->registry_cap = message.payload.args[0];
-	registry_cap_id = init->registry_cap;
+	if (registry_set_capability(init->registry_cap) != SYSCALL_STATUS_OK) return false;
 	return true;
 }
 

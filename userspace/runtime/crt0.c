@@ -31,7 +31,9 @@ void _start(const struct process_startup_info* startup) {
 			startup->memory_allocator_cap == CAP_ID_INVALID) {
 		exit(PROCESS_EXIT_SYSTEM_INVALID_STARTUP);
 	}
-	registry_cap_id = startup->registry_cap;
+	if (registry_set_capability(startup->registry_cap) != SYSCALL_STATUS_OK) {
+		exit(PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+	}
 	if (!runtime_heap_init(startup)) {
 		exit(PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
 	}
@@ -43,8 +45,11 @@ void _start(const struct process_startup_info* startup) {
 	if (startup_result == RUNTIME_STARTUP_NO_MEMORY) {
 		exit(PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
 	}
-	display_set_standard_streams(arguments.stdin_cap, arguments.stdout_cap, arguments.stderr_cap);
-	filesystem_set_working_directory(arguments.working_directory_cap);
+	if (display_set_standard_streams(arguments.stdin_cap, arguments.stdout_cap, arguments.stderr_cap) !=
+					SYSCALL_STATUS_OK ||
+			filesystem_set_working_directory(arguments.working_directory_cap) != SYSCALL_STATUS_OK) {
+		exit(PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+	}
 
 	main_result = main(arguments.argc, arguments.argv, arguments.capc, arguments.capv);
 	runtime_startup_arguments_deinit(&arguments);

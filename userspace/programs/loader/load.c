@@ -221,9 +221,10 @@ cleanup:
 
 static syscall_status_t delegate_runtime_caps(struct loader_loaded_program* program) {
 	TRACE_SCOPE(trace, &trace_delegate_caps);
-	if (registry_cap_id == CAP_ID_INVALID || runtime_heap_memory_allocator_cap == CAP_ID_INVALID)
+	cap_id_t registry_cap = registry_get_capability();
+	if (registry_cap == CAP_ID_INVALID || runtime_heap_memory_allocator_cap == CAP_ID_INVALID)
 		return SYSCALL_STATUS_UNAVAILABLE;
-	syscall_status_t status = cap_delegate_peer(registry_cap_id, program->process_id, CAP_CALL, &program->registry_cap);
+	syscall_status_t status = cap_delegate_peer(registry_cap, program->process_id, CAP_CALL, &program->registry_cap);
 	if (status != SYSCALL_STATUS_OK) return status;
 	return cap_delegate(runtime_heap_memory_allocator_cap,
 			program->process_id,

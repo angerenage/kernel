@@ -22,10 +22,10 @@ struct filesystem_node_handle {
 	cap_id_t capability;
 };
 
-/* Install the borrowed VFS-directory capability extracted during startup. */
-void filesystem_set_working_directory(cap_id_t directory_cap);
+/* Take ownership of a VFS-directory capability and drop the previously installed grant. */
+syscall_status_t filesystem_set_working_directory(cap_id_t directory_cap);
 
-/* Return the borrowed VFS-directory capability, or CAP_ID_INVALID when unavailable. */
+/* Return a borrowed VFS-directory capability valid until the next replacement. */
 cap_id_t filesystem_get_working_directory(void);
 
 /* Read metadata from a file capability. */
