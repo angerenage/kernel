@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <threads.h>
 
 #include <boot/info.h>
 #include <firmware/dt.h>
@@ -10,6 +11,7 @@
 
 #include <criterion/criterion.h>
 
+#include "../firmware/storage.h"
 #include "heap/test_support.h"
 
 #define TEST_ARENA_SIZE 0x5000u
@@ -27,6 +29,20 @@ static size_t test_range_count;
 static struct boot_info test_boot_info;
 static size_t test_structure_cursor;
 static size_t test_strings_cursor;
+static size_t test_init_hook_entries;
+static bool test_init_hook_release;
+
+void dt_test_set_init_hook(void (*hook)(void));
+
+static void test_init_hook(void) {
+	__atomic_add_fetch(&test_init_hook_entries, 1u, __ATOMIC_ACQ_REL);
+	while (!__atomic_load_n(&test_init_hook_release, __ATOMIC_ACQUIRE)) thrd_yield();
+}
+
+static int test_concurrent_init(void* result) {
+	*(bool*)result = dt_init(&test_boot_info);
+	return 0;
+}
 
 static bool test_dt_init(const void* dtb) {
 	test_boot_info.dtb_address = (uintptr_t)dtb;
@@ -144,13 +160,19 @@ static void test_tree(uint32_t version) {
 }
 
 static void test_version(uint32_t version) {
+	struct firmware_storage_span span;
 	struct dt_property cells;
 	struct dt_node root;
 	struct dt_node soc;
+	size_t span_count;
 	uint64_t value;
 
 	test_tree(version);
 	cr_assert(test_dt_init(test_arena));
+	cr_assert(dt_storage_spans(&span, 1u, &span_count));
+	cr_assert_eq(span_count, 1u);
+	cr_assert_eq(span.physical_address, TEST_PHYSICAL_BASE);
+	cr_assert_eq(span.size, TEST_TOTAL_SIZE);
 	root = dt_root();
 	cr_assert(dt_node_valid(root));
 	soc = dt_node_child(root);
@@ -160,6 +182,33 @@ static void test_version(uint32_t version) {
 	if (version < 16u) cr_assert_eq((uintptr_t)cells.data & 7u, 0u);
 	cr_assert(dt_property_read_cells(&cells, 0u, 2u, &value));
 	cr_assert_eq(value, UINT64_C(0x123456789abcdef0));
+}
+
+Test(dt, serializes_concurrent_first_initialization) {
+	thrd_t first_thread;
+	thrd_t second_thread;
+	bool first = false;
+	bool second = false;
+
+	test_tree(17u);
+	test_boot_info.dtb_address = (uintptr_t)test_arena;
+	__atomic_store_n(&test_init_hook_entries, 0u, __ATOMIC_RELEASE);
+	__atomic_store_n(&test_init_hook_release, false, __ATOMIC_RELEASE);
+	dt_test_set_init_hook(test_init_hook);
+	cr_assert_eq(thrd_create(&first_thread, test_concurrent_init, &first), thrd_success);
+	while (__atomic_load_n(&test_init_hook_entries, __ATOMIC_ACQUIRE) == 0u) thrd_yield();
+	cr_assert_eq(thrd_create(&second_thread, test_concurrent_init, &second), thrd_success);
+	for (size_t attempt = 0u; attempt < 10000u; attempt++) {
+		if (__atomic_load_n(&test_init_hook_entries, __ATOMIC_ACQUIRE) > 1u) break;
+		thrd_yield();
+	}
+	__atomic_store_n(&test_init_hook_release, true, __ATOMIC_RELEASE);
+	cr_assert_eq(thrd_join(first_thread, NULL), thrd_success);
+	cr_assert_eq(thrd_join(second_thread, NULL), thrd_success);
+	dt_test_set_init_hook(NULL);
+	cr_assert(first);
+	cr_assert(second);
+	cr_assert_eq(test_init_hook_entries, 1u);
 }
 
 Test(dt, accepts_version_2) {

@@ -658,6 +658,15 @@ test_suites = [
 		'suites': ['unit', 'platform'],
 	},
 	{
+		'name': 'firmware_storage',
+		'sources': files(
+			'firmware_storage_test.c',
+			'memory_backing/test_support.c',
+			'../firmware/init.c',
+		),
+		'suites': ['unit', 'firmware', 'kernel'],
+	},
+	{
 		'name': 'acpi',
 		'sources': files(
 			'acpi_test.c',
@@ -666,6 +675,7 @@ test_suites = [
 			'../firmware/acpi/acpi.c',
 		),
 		'link_with': base_test_lib,
+		'c_args': ['-DFIRMWARE_INIT_TEST=1'],
 		'suites': ['unit', 'firmware', 'kernel'],
 	},
 	{
@@ -678,6 +688,7 @@ test_suites = [
 			'../firmware/dt/dt.c',
 		),
 		'link_with': base_test_lib,
+		'c_args': ['-DFIRMWARE_INIT_TEST=1'],
 		'suites': ['unit', 'firmware', 'kernel'],
 	},
 	{

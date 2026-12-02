@@ -5,6 +5,8 @@
 
 #include <firmware/dt.h>
 
+#include "../storage.h"
+
 #define DT_MAGIC 0xd00dfeedu
 #define DT_BEGIN_NODE 1u
 #define DT_END_NODE 2u
@@ -38,8 +40,22 @@ struct dt_token {
 };
 
 static struct dt_state dt;
-static bool dt_initialized;
+enum dt_init_state {
+	DT_INIT_UNINITIALIZED = 0,
+	DT_INIT_INITIALIZING,
+	DT_INIT_READY,
+};
+
+static uint8_t dt_init_state;
 static const struct boot_info* dt_boot_info;
+
+#if defined(FIRMWARE_INIT_TEST)
+static void (*dt_init_test_hook)(void);
+
+void dt_test_set_init_hook(void (*hook)(void)) {
+	dt_init_test_hook = hook;
+}
+#endif
 
 static uint32_t dt_read_u32(const uint8_t* value) {
 	return ((uint32_t)value[0] << 24u) | ((uint32_t)value[1] << 16u) | ((uint32_t)value[2] << 8u) | (uint32_t)value[3];
@@ -219,7 +235,7 @@ static bool dt_reservations_validate(const uint8_t* blob, size_t total, size_t o
 	return false;
 }
 
-bool dt_init(const struct boot_info* info) {
+static bool dt_initialize(const struct boot_info* info) {
 	const uint8_t* bytes;
 	const void* span;
 	uintptr_t virtual;
@@ -240,7 +256,6 @@ bool dt_init(const struct boot_info* info) {
 	struct dt_state state;
 
 	const void* dtb;
-	if (__atomic_load_n(&dt_initialized, __ATOMIC_ACQUIRE)) return true;
 	if (info == NULL || info->dtb_address == 0u) return false;
 	dt_boot_info = info;
 	dtb = (const void*)info->dtb_address;
@@ -322,14 +337,39 @@ bool dt_init(const struct boot_info* info) {
 
 	state.structure_size = structure_size;
 	dt = state;
-	__atomic_store_n(&dt_initialized, true, __ATOMIC_RELEASE);
 	return true;
+}
+
+bool dt_init(const struct boot_info* info) {
+	uint8_t expected;
+	bool result;
+
+	for (;;) {
+		uint8_t state = __atomic_load_n(&dt_init_state, __ATOMIC_ACQUIRE);
+
+		if (state == DT_INIT_READY) return true;
+		if (state == DT_INIT_INITIALIZING) {
+			__atomic_signal_fence(__ATOMIC_ACQUIRE);
+			continue;
+		}
+		expected = DT_INIT_UNINITIALIZED;
+		if (__atomic_compare_exchange_n(
+					&dt_init_state, &expected, DT_INIT_INITIALIZING, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+			break;
+	}
+#if defined(FIRMWARE_INIT_TEST)
+	if (dt_init_test_hook != NULL) dt_init_test_hook();
+#endif
+	result = dt_initialize(info);
+	__atomic_store_n(&dt_init_state, result ? DT_INIT_READY : DT_INIT_UNINITIALIZED, __ATOMIC_RELEASE);
+	return result;
 }
 
 bool dt_node_valid(struct dt_node node) {
 	size_t cursor = 0u;
 
-	if (!__atomic_load_n(&dt_initialized, __ATOMIC_ACQUIRE) || node.id >= dt.structure_size || (node.id & 3u) != 0u)
+	if (__atomic_load_n(&dt_init_state, __ATOMIC_ACQUIRE) != DT_INIT_READY || node.id >= dt.structure_size ||
+			(node.id & 3u) != 0u)
 		return false;
 	while (cursor <= node.id) {
 		struct dt_token token;
@@ -346,7 +386,7 @@ struct dt_node dt_root(void) {
 	struct dt_token token;
 	size_t cursor = 0u;
 
-	if (!__atomic_load_n(&dt_initialized, __ATOMIC_ACQUIRE)) return DT_NODE_INVALID;
+	if (__atomic_load_n(&dt_init_state, __ATOMIC_ACQUIRE) != DT_INIT_READY) return DT_NODE_INVALID;
 	while (cursor < dt.structure_size) {
 		if (!dt_token_read(&dt, cursor, dt.structure_size, &token)) return DT_NODE_INVALID;
 		if (token.type == DT_BEGIN_NODE) return (struct dt_node){.id = cursor};
@@ -542,7 +582,7 @@ struct dt_node dt_node_by_phandle(uint32_t phandle) {
 	struct dt_node found = DT_NODE_INVALID;
 	size_t cursor = 0u;
 
-	if (phandle == 0u || !__atomic_load_n(&dt_initialized, __ATOMIC_ACQUIRE)) return DT_NODE_INVALID;
+	if (phandle == 0u || __atomic_load_n(&dt_init_state, __ATOMIC_ACQUIRE) != DT_INIT_READY) return DT_NODE_INVALID;
 	while (cursor < dt.structure_size) {
 		struct dt_token token;
 		struct dt_node node;
@@ -573,4 +613,24 @@ struct dt_node dt_node_by_phandle(uint32_t phandle) {
 		cursor = token.next;
 	}
 	return found;
+}
+
+bool dt_storage_spans(struct firmware_storage_span* spans, size_t capacity, size_t* out_count) {
+	uintptr_t virtual;
+
+	if (out_count == NULL) return false;
+	*out_count = 0u;
+	if (__atomic_load_n(&dt_init_state, __ATOMIC_ACQUIRE) != DT_INIT_READY) return true;
+	if (dt.blob == NULL || dt.blob_size == 0u || dt_boot_info == NULL) return false;
+	virtual = (uintptr_t)dt.blob;
+	if (virtual < dt_boot_info->direct_map_offset) return false;
+	if (spans != NULL) {
+		if (capacity == 0u) return false;
+		spans[0] = (struct firmware_storage_span){
+			.physical_address = virtual - dt_boot_info->direct_map_offset,
+			.size = dt.blob_size,
+		};
+	}
+	*out_count = 1u;
+	return true;
 }

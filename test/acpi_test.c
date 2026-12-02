@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <threads.h>
 
 #include <boot/info.h>
 #include <firmware/acpi.h>
@@ -8,6 +9,7 @@
 
 #include <criterion/criterion.h>
 
+#include "../firmware/storage.h"
 #include "heap/test_support.h"
 
 #define TEST_ARENA_SIZE 0x4000u
@@ -34,6 +36,20 @@ static uint8_t test_heap[64u * 1024u] __attribute__((aligned(4096)));
 static struct mem_range test_ranges[3];
 static size_t test_range_count;
 static struct boot_info test_boot_info;
+static size_t test_init_hook_entries;
+static bool test_init_hook_release;
+
+void acpi_test_set_init_hook(void (*hook)(void));
+
+static void test_init_hook(void) {
+	__atomic_add_fetch(&test_init_hook_entries, 1u, __ATOMIC_ACQ_REL);
+	while (!__atomic_load_n(&test_init_hook_release, __ATOMIC_ACQUIRE)) thrd_yield();
+}
+
+static int test_concurrent_init(void* result) {
+	*(bool*)result = acpi_init(&test_boot_info);
+	return 0;
+}
 
 static bool test_acpi_init(const void* rsdp) {
 	test_boot_info.rsdp_address = (uintptr_t)rsdp;
@@ -129,6 +145,34 @@ static struct acpi_sdt_header* test_fadt(size_t offset, size_t size, uint32_t ds
 	return fadt;
 }
 
+Test(acpi, serializes_concurrent_first_initialization) {
+	thrd_t first_thread;
+	thrd_t second_thread;
+	bool first = false;
+	bool second = false;
+
+	test_reset();
+	test_root(true, NULL, 0u);
+	test_boot_info.rsdp_address = (uintptr_t)test_rsdp(true);
+	__atomic_store_n(&test_init_hook_entries, 0u, __ATOMIC_RELEASE);
+	__atomic_store_n(&test_init_hook_release, false, __ATOMIC_RELEASE);
+	acpi_test_set_init_hook(test_init_hook);
+	cr_assert_eq(thrd_create(&first_thread, test_concurrent_init, &first), thrd_success);
+	while (__atomic_load_n(&test_init_hook_entries, __ATOMIC_ACQUIRE) == 0u) thrd_yield();
+	cr_assert_eq(thrd_create(&second_thread, test_concurrent_init, &second), thrd_success);
+	for (size_t attempt = 0u; attempt < 10000u; attempt++) {
+		if (__atomic_load_n(&test_init_hook_entries, __ATOMIC_ACQUIRE) > 1u) break;
+		thrd_yield();
+	}
+	__atomic_store_n(&test_init_hook_release, true, __ATOMIC_RELEASE);
+	cr_assert_eq(thrd_join(first_thread, NULL), thrd_success);
+	cr_assert_eq(thrd_join(second_thread, NULL), thrd_success);
+	acpi_test_set_init_hook(NULL);
+	cr_assert(first);
+	cr_assert(second);
+	cr_assert_eq(test_init_hook_entries, 1u);
+}
+
 Test(acpi, cursor_iteration_preserves_duplicates) {
 	const uintptr_t entries[] = {
 		test_physical(0x400u),
@@ -140,6 +184,8 @@ Test(acpi, cursor_iteration_preserves_duplicates) {
 	struct acpi_sdt_header* facp;
 	const struct acpi_sdt_header* found;
 	struct test_rsdp* rsdp;
+	struct firmware_storage_span spans[5];
+	size_t span_count;
 	acpi_cursor_t cursor = ACPI_CURSOR_INIT;
 
 	test_reset();
@@ -149,6 +195,13 @@ Test(acpi, cursor_iteration_preserves_duplicates) {
 	test_root(true, entries, sizeof(entries) / sizeof(entries[0]));
 	rsdp = test_rsdp(true);
 	cr_assert(test_acpi_init(rsdp));
+	cr_assert(acpi_storage_spans(spans, 5u, &span_count));
+	cr_assert_eq(span_count, 5u);
+	cr_assert_eq(spans[0].physical_address, test_physical(TEST_ROOT_OFFSET));
+	cr_assert_eq(spans[1].physical_address, entries[0]);
+	cr_assert_eq(spans[2].physical_address, entries[1]);
+	cr_assert_eq(spans[3].physical_address, entries[2]);
+	cr_assert_eq(spans[4].physical_address, entries[3]);
 
 	found = acpi_table_next("APIC", &cursor);
 	cr_assert_eq(found, apic);
