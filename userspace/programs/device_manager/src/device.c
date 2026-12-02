@@ -137,6 +137,17 @@ void dm_state_deinit(struct dm_state* state) {
 	*state = (struct dm_state){0};
 }
 
+bool dm_state_abort_root_transaction(struct dm_state* state) {
+	if (state == NULL) return false;
+	for (const struct dm_builder* builder = state->builders; builder != NULL; builder = builder->next)
+		if (builder->parent != NULL) return false;
+	for (const struct dm_device* device = state->devices; device != NULL; device = device->next)
+		if (device->parent != NULL || device->first_child != NULL) return false;
+	while (state->builders != NULL) dm_builder_abort(state, state->builders);
+	while (state->devices != NULL) dm_device_rollback(state, state->devices);
+	return true;
+}
+
 struct dm_device* dm_state_find_device(const struct dm_state* state, uint64_t id) {
 	for (struct dm_device* device = state->devices; device != NULL; device = device->next)
 		if (device->id == id) return device;

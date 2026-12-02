@@ -20,6 +20,12 @@ struct device_builder {
 /* Begin a root-device transaction through the manager's private construction capability. */
 syscall_status_t device_builder_begin_root(cap_id_t root_cap, struct device_builder* out_builder);
 
+/* Roll back every root staged or committed through the private discovery capability. */
+syscall_status_t device_root_abort(cap_id_t root_cap);
+
+/* Commit the complete firmware root set after every parser operation succeeds. */
+syscall_status_t device_root_commit(cap_id_t root_cap);
+
 /* Begin a direct-child transaction through a device capability with CAP_MANAGE. */
 syscall_status_t device_builder_begin_child(cap_id_t device_cap, struct device_builder* out_builder);
 

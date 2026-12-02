@@ -172,13 +172,52 @@ static bool read_slice(
 	return reply(call, response, (size_t)size, SYSCALL_STATUS_OK);
 }
 
+static syscall_status_t abort_root_transaction(struct device_server* server) {
+	syscall_status_t status;
+
+	if (server == NULL || server->root_transaction_committed) return SYSCALL_STATUS_BAD_ARGUMENT;
+	if (server->root_transaction_finished) return SYSCALL_STATUS_OK;
+	for (const struct dm_builder* builder = server->state.builders; builder != NULL; builder = builder->next) {
+		if (builder->parent != NULL) return SYSCALL_STATUS_FAILED;
+		status = cap_unpublish(server->endpoint, builder->object_id);
+		if (status != SYSCALL_STATUS_OK && status != SYSCALL_STATUS_UNAVAILABLE) return status;
+	}
+	for (const struct dm_device* device = server->state.devices; device != NULL; device = device->next) {
+		if (device->parent != NULL || device->first_child != NULL) return SYSCALL_STATUS_FAILED;
+		status = cap_unpublish(server->endpoint, device->id);
+		if (status != SYSCALL_STATUS_OK && status != SYSCALL_STATUS_UNAVAILABLE) return status;
+	}
+	if (!dm_state_abort_root_transaction(&server->state)) return SYSCALL_STATUS_FAILED;
+	server->root_transaction_finished = true;
+	return SYSCALL_STATUS_OK;
+}
+
 static bool dispatch_root(struct device_server* server, const struct cap_request* call, const void* data) {
-	struct device_root_begin_request request;
+	enum device_root_op operation;
+
 	if (!has_rights(call, CAP_MANAGE)) return reply_status(call, SYSCALL_STATUS_DENIED);
-	if (!exact_request(call, sizeof(request))) return reply_status(call, SYSCALL_STATUS_BAD_ARGUMENT);
-	memcpy(&request, data, sizeof(request));
-	if (request.op != DEVICE_ROOT_OP_BEGIN) return reply_status(call, SYSCALL_STATUS_BAD_ARGUMENT);
-	return begin_builder(server, call, NULL, NULL, 0u);
+	if (!exact_request(call, sizeof(operation))) return reply_status(call, SYSCALL_STATUS_BAD_ARGUMENT);
+	memcpy(&operation, data, sizeof(operation));
+	if (operation == DEVICE_ROOT_OP_BEGIN) {
+		if (server->root_transaction_finished) return reply_status(call, SYSCALL_STATUS_UNAVAILABLE);
+		return begin_builder(server, call, NULL, NULL, 0u);
+	}
+	if (operation == DEVICE_ROOT_OP_ABORT) {
+		if (!server->root_published) return reply_status(call, SYSCALL_STATUS_BAD_ARGUMENT);
+		return reply_status(call, abort_root_transaction(server));
+	}
+	if (operation == DEVICE_ROOT_OP_COMMIT) {
+		if (!server->root_published || server->root_transaction_finished || server->state.builders != NULL)
+			return reply_status(call, SYSCALL_STATUS_BAD_ARGUMENT);
+		server->root_transaction_finished = true;
+		server->root_transaction_committed = true;
+		if (reply_status(call, SYSCALL_STATUS_OK)) return true;
+		server->root_transaction_finished = false;
+		server->root_transaction_committed = false;
+		(void)abort_root_transaction(server);
+		return false;
+	}
+	return reply_status(call, SYSCALL_STATUS_BAD_ARGUMENT);
 }
 
 static bool builder_set_name(struct dm_builder* builder, const struct cap_request* call, const void* data) {
@@ -535,6 +574,17 @@ void device_server_handle_event(struct device_server* server, const struct chann
 			return;
 		server->root_cap = CAP_ID_INVALID;
 		server->root_published = false;
+		if (!server->root_transaction_committed) {
+			syscall_status_t abort_status = abort_root_transaction(server);
+
+			if (abort_status != SYSCALL_STATUS_OK) {
+				printf("device-manager: firmware root transaction rollback failed: %u\n", (unsigned)abort_status);
+				return;
+			}
+			printf("device-manager: parser failed, discarded firmware root transaction\n");
+			dm_supervisor_reconcile(server);
+			return;
+		}
 		for (const struct dm_device* device = server->state.devices; device != NULL; device = device->next)
 			if (device->parent == NULL) root_count++;
 		printf("device-manager: parser completed with %zu root device(s)\n", root_count);

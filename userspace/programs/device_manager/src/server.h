@@ -28,6 +28,8 @@ struct device_server {
 	cap_id_t interrupts_cap;
 	cap_id_t io_ports_cap;
 	bool root_published;
+	bool root_transaction_finished;
+	bool root_transaction_committed;
 	bool service_advertised;
 	process_id_t pid;
 	uint64_t catalog_generation;

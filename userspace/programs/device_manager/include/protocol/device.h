@@ -170,10 +170,22 @@ struct device_object_resource_acquire_response {
 /* Operations accepted by the manager's private root-construction capability. */
 enum device_root_op {
 	DEVICE_ROOT_OP_BEGIN = 0u,
+	DEVICE_ROOT_OP_ABORT,
+	DEVICE_ROOT_OP_COMMIT,
 };
 
 /* Begin an independent root-device transaction. */
 struct device_root_begin_request {
+	enum device_root_op op;
+};
+
+/* Abort every builder and committed root in the active firmware-discovery transaction. */
+struct device_root_abort_request {
+	enum device_root_op op;
+};
+
+/* Mark the complete discovered root set ready for reconciliation after the final grant is dropped. */
+struct device_root_commit_request {
 	enum device_root_op op;
 };
 

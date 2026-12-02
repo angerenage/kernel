@@ -111,6 +111,18 @@ syscall_status_t device_builder_begin_root(cap_id_t root_cap, struct device_buil
 	return begin_builder(root_cap, DEVICE_ROOT_OP_BEGIN, out_builder);
 }
 
+syscall_status_t device_root_abort(cap_id_t root_cap) {
+	const struct device_root_abort_request request = {.op = DEVICE_ROOT_OP_ABORT};
+
+	return call_empty(root_cap, &request, sizeof(request));
+}
+
+syscall_status_t device_root_commit(cap_id_t root_cap) {
+	const struct device_root_commit_request request = {.op = DEVICE_ROOT_OP_COMMIT};
+
+	return call_empty(root_cap, &request, sizeof(request));
+}
+
 syscall_status_t device_builder_begin_child(cap_id_t device_cap, struct device_builder* out_builder) {
 	return begin_builder(device_cap, DEVICE_OBJECT_OP_BEGIN_CHILD, out_builder);
 }

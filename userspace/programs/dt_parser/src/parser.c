@@ -362,26 +362,38 @@ syscall_status_t dt_parser_parse(cap_id_t provider_cap, cap_id_t root_cap, cap_i
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	if (device_count != NULL) *device_count = 0u;
 	status = device_tree_root(provider_cap, &node);
-	if (status != SYSCALL_STATUS_OK) return status;
+	if (status != SYSCALL_STATUS_OK) goto fail;
 	while (node != DEVICE_TREE_NODE_INVALID) {
 		device_tree_node_id_t next;
 		bool enabled;
 		bool committed;
 
 		status = dt_parser_node_enabled(provider_cap, node, &enabled);
-		if (status != SYSCALL_STATUS_OK) return status;
+		if (status != SYSCALL_STATUS_OK) goto fail;
 		if (enabled) {
 			status = submit_node(
 					provider_cap, root_cap, memory_allocator_cap, dma_cap, interrupts_cap, node, &committed);
-			if (status != SYSCALL_STATUS_OK) return status;
+			if (status != SYSCALL_STATUS_OK) goto fail;
 			if (committed && device_count != NULL) {
-				if (*device_count == SIZE_MAX) return SYSCALL_STATUS_FAILED;
+				if (*device_count == SIZE_MAX) {
+					status = SYSCALL_STATUS_FAILED;
+					goto fail;
+				}
 				(*device_count)++;
 			}
 		}
 		status = dt_parser_walk_next(provider_cap, node, &next);
-		if (status != SYSCALL_STATUS_OK) return status;
+		if (status != SYSCALL_STATUS_OK) goto fail;
 		node = next;
 	}
-	return SYSCALL_STATUS_OK;
+	status = device_root_commit(root_cap);
+	if (status == SYSCALL_STATUS_OK) return SYSCALL_STATUS_OK;
+
+fail:
+	if (device_count != NULL) *device_count = 0u;
+	{
+		syscall_status_t abort_status = device_root_abort(root_cap);
+
+		return abort_status == SYSCALL_STATUS_OK ? status : abort_status;
+	}
 }

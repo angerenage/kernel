@@ -103,6 +103,9 @@ void dm_state_init(struct dm_state* state);
 /* Release all builders, devices, metadata, and retained resource capabilities. */
 void dm_state_deinit(struct dm_state* state);
 
+/* Release an unpublished firmware root set after its capabilities have been withdrawn. */
+bool dm_state_abort_root_transaction(struct dm_state* state);
+
 /* Find one committed device by its private manager ID. */
 struct dm_device* dm_state_find_device(const struct dm_state* state, uint64_t id);
 

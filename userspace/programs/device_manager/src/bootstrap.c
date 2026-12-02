@@ -136,10 +136,11 @@ bool device_manager_parser_launch(struct device_server* server, enum device_mana
 					.capability = memory_allocator_cap,
 					.rights = DEVICE_PARSER_MEMORY_ALLOCATOR_CAP_RIGHTS,
 		};
-		capv[PROCESS_STARTUP_CAP_COUNT + DEVICE_PARSER_CAPABILITY_DMA] = (struct program_capability_argument){
-			.capability = dma_cap,
-			.rights = dma_cap == CAP_ID_INVALID ? 0u : DEVICE_PARSER_DMA_CAP_RIGHTS,
-		};
+		if (source == DEVICE_MANAGER_FIRMWARE_SOURCE_DEVICE_TREE && dma_cap != CAP_ID_INVALID)
+			capv[PROCESS_STARTUP_CAP_COUNT + DEVICE_PARSER_CAPABILITY_DMA] = (struct program_capability_argument){
+				.capability = dma_cap,
+				.rights = DEVICE_PARSER_DMA_CAP_RIGHTS,
+			};
 		capv[PROCESS_STARTUP_CAP_COUNT + DEVICE_PARSER_CAPABILITY_INTERRUPTS] = (struct program_capability_argument){
 			.capability = interrupts_cap,
 			.rights = DEVICE_PARSER_INTERRUPTS_CAP_RIGHTS,
