@@ -148,11 +148,15 @@ static bool dispatch_request(const struct cap_request* request, const void* data
 	case REGISTRY_OP_WATCH: {
 		const struct registry_watch_request* watch = data;
 		struct registry_watch_response response = {0};
+		bool replied;
 		if (request->request_size != sizeof(*watch) || request->response_capacity < sizeof(response))
 			return reply_request(request->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 		response.status = registry_state_watch(
 				request->caller, &watch->query, watch->signal_capability, &response.subscription_id, &response.counter);
-		return reply_request(request->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
+		replied = reply_request(request->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
+		if (!replied && response.status == REGISTRY_STATUS_OK)
+			(void)registry_state_unwatch(request->caller, response.subscription_id);
+		return replied;
 	}
 	case REGISTRY_OP_UNWATCH: {
 		const struct registry_unwatch_request* unwatch = data;
@@ -192,6 +196,7 @@ int registry_server_run(process_id_t expected_init_pid, cap_id_t ready_cap) {
 	registry_pid = self.pid;
 	init_pid = expected_init_pid;
 	status = channel_create(&registry_endpoint, &activity);
+	if (status == SYSCALL_STATUS_OK && !registry_state_initialize(registry_endpoint)) return 1;
 	if (status == SYSCALL_STATUS_OK)
 		status = cap_publish(registry_endpoint,
 				REGISTRY_SERVICE_OBJECT_ID,
@@ -220,6 +225,7 @@ int registry_server_run(process_id_t expected_init_pid, cap_id_t ready_cap) {
 			struct channel_event event;
 			status = channel_event_recv(registry_endpoint, &event, &received);
 			if (status != SYSCALL_STATUS_OK) return 1;
+			if (received) registry_state_handle_channel_event(&event);
 		} while (received);
 		struct signal_message message;
 		status = signal_wait(activity, &message);

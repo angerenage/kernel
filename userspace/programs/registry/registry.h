@@ -2,7 +2,12 @@
 
 #include <stdbool.h>
 
+#include <base/channel.h>
+
 #include <runtime/registry.h>
+
+/* Bind registry state to the server channel used for watch-owner liveness objects. */
+bool registry_state_initialize(channel_id_t endpoint);
 
 /* Add or replace an advertisement owned by one process. */
 enum registry_status registry_state_advertise(process_id_t registry_pid, process_id_t owner,
@@ -37,6 +42,9 @@ enum registry_status registry_state_watch(process_id_t owner, const struct regis
 
 /* Remove a registry watch when the caller is its owner. */
 enum registry_status registry_state_unwatch(process_id_t owner, uint64_t subscription_id);
+
+/* Retire a watch after its owner loses the corresponding liveness grant. */
+void registry_state_handle_channel_event(const struct channel_event* event);
 
 /* Validate a normalized namespace path, optionally accepting the root path. */
 bool registry_state_namespace_valid(const char* namespace_path, bool allow_root);

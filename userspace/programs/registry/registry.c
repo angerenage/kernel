@@ -20,6 +20,7 @@ struct registry_state_watch {
 	process_id_t owner;
 	struct registry_protocol_query query;
 	cap_id_t signal_capability;
+	uint64_t liveness_object_id;
 	uint64_t counter;
 	struct registry_state_watch* next;
 };
@@ -27,6 +28,13 @@ struct registry_state_watch {
 static struct registry_advertisement* advertisements;
 static struct registry_state_watch* watches;
 static uint64_t next_watch_id = 1u;
+static channel_id_t registry_endpoint = CHANNEL_ID_INVALID;
+
+bool registry_state_initialize(channel_id_t endpoint) {
+	if (endpoint == CHANNEL_ID_INVALID || registry_endpoint != CHANNEL_ID_INVALID) return false;
+	registry_endpoint = endpoint;
+	return true;
+}
 
 static bool bounded_terminated(const char* value, size_t capacity, size_t* out_length) {
 	if (value == NULL) return false;
@@ -131,6 +139,7 @@ static void remove_watch(struct registry_state_watch** cursor) {
 	struct registry_state_watch* removed = *cursor;
 
 	*cursor = removed->next;
+	(void)cap_unpublish(registry_endpoint, removed->liveness_object_id);
 	(void)cap_drop(removed->signal_capability);
 	free(removed);
 }
@@ -432,13 +441,13 @@ enum registry_status registry_state_watch(process_id_t owner, const struct regis
 	struct registry_state_watch* watch;
 	struct signal_send_response response;
 	bool valid = false;
-	if (owner == PROCESS_PID_INVALID || !registry_state_query_valid(query) || signal_capability == CAP_ID_INVALID ||
-			out_subscription_id == NULL || out_counter == NULL)
+	if (registry_endpoint == CHANNEL_ID_INVALID || owner == PROCESS_PID_INVALID || !registry_state_query_valid(query) ||
+			signal_capability == CAP_ID_INVALID || out_subscription_id == NULL || out_counter == NULL)
 		return REGISTRY_STATUS_INVALID_ARGUMENT;
 	if (cap_valid(signal_capability, &valid) != SYSCALL_STATUS_OK || !valid) return REGISTRY_STATUS_INVALID_ARGUMENT;
 	watch = malloc(sizeof(*watch));
 	if (watch == NULL) return REGISTRY_STATUS_NO_MEMORY;
-	if (next_watch_id == 0u) {
+	if (next_watch_id == 0u || next_watch_id == UINT64_MAX) {
 		free(watch);
 		return REGISTRY_STATUS_RESOURCE_FAILURE;
 	}
@@ -450,11 +459,14 @@ enum registry_status registry_state_watch(process_id_t owner, const struct regis
 		.counter = 1u,
 		.next = watches,
 	};
+	watch->liveness_object_id = watch->id + 1u;
+	if (cap_publish(registry_endpoint, watch->liveness_object_id, owner, CAP_READ, NULL) != SYSCALL_STATUS_OK) {
+		free(watch);
+		return REGISTRY_STATUS_RESOURCE_FAILURE;
+	}
 	watches = watch;
 	if (signal_send(signal_capability, 1u, 0u, 0u, 0u, SIGNAL_SEND_FLAG_COALESCE, &response) != SYSCALL_STATUS_OK) {
-		watches = watch->next;
-		(void)cap_drop(watch->signal_capability);
-		free(watch);
+		remove_watch(&watches);
 		return REGISTRY_STATUS_DELIVERY_FAILED;
 	}
 	*out_subscription_id = watch->id;
@@ -469,9 +481,17 @@ enum registry_status registry_state_unwatch(process_id_t owner, uint64_t subscri
 	while (*cursor != NULL && (*cursor)->id != subscription_id) cursor = &(*cursor)->next;
 	if (*cursor == NULL) return REGISTRY_STATUS_NOT_FOUND;
 	if ((*cursor)->owner != owner) return REGISTRY_STATUS_DENIED;
-	struct registry_state_watch* removed = *cursor;
-	if (cap_drop(removed->signal_capability) != SYSCALL_STATUS_OK) return REGISTRY_STATUS_RESOURCE_FAILURE;
-	*cursor = removed->next;
-	free(removed);
+	remove_watch(cursor);
 	return REGISTRY_STATUS_OK;
+}
+
+void registry_state_handle_channel_event(const struct channel_event* event) {
+	struct registry_state_watch** cursor;
+
+	if (event == NULL || event->type != CHANNEL_EVENT_CAP_ZERO_GRANTS || event->reserved != 0u ||
+			event->object_id <= REGISTRY_SERVICE_OBJECT_ID)
+		return;
+	cursor = &watches;
+	while (*cursor != NULL && (*cursor)->liveness_object_id != event->object_id) cursor = &(*cursor)->next;
+	if (*cursor != NULL) remove_watch(cursor);
 }
