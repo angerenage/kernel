@@ -43,7 +43,8 @@ static bool dispatch_request(const struct cap_request* request, const void* data
 		struct registry_response response;
 		if (request->request_size != sizeof(*advertise) || request->response_capacity < sizeof(response))
 			return reply_request(request->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
-		response.status = registry_state_advertise(request->caller,
+		response.status = registry_state_advertise(registry_pid,
+				request->caller,
 				&advertise->selector,
 				advertise->minor,
 				advertise->capability,
@@ -210,9 +211,9 @@ int registry_server_run(process_id_t expected_init_pid, cap_id_t ready_cap) {
 			if (received) {
 				if (request.object_id != REGISTRY_SERVICE_OBJECT_ID || (request.rights & CAP_CALL) == 0u ||
 						request.request_size < sizeof(buffer.header)) {
-					if (!reply_request(request.call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT)) return 1;
+					(void)reply_request(request.call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 				}
-				else if (!dispatch_request(&request, &buffer)) return 1;
+				else (void)dispatch_request(&request, &buffer);
 			}
 		} while (received);
 		do {
