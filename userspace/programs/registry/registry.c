@@ -115,6 +115,26 @@ static bool advertisement_same(
 	return ad->minor == minor && ad->capability == capability && ad->client_rights == rights;
 }
 
+static enum registry_status validate_advertisement_capability(
+		process_id_t registry_pid, cap_id_t capability, cap_rights_t client_rights) {
+	cap_id_t probe = CAP_ID_INVALID;
+	syscall_status_t status = cap_delegate(capability, registry_pid, client_rights, &probe);
+
+	if (status == SYSCALL_STATUS_BAD_ARGUMENT || status == SYSCALL_STATUS_DENIED)
+		return REGISTRY_STATUS_INVALID_ARGUMENT;
+	if (status != SYSCALL_STATUS_OK) return REGISTRY_STATUS_RESOURCE_FAILURE;
+	if (cap_drop(probe) != SYSCALL_STATUS_OK) return REGISTRY_STATUS_RESOURCE_FAILURE;
+	return REGISTRY_STATUS_OK;
+}
+
+static void remove_watch(struct registry_state_watch** cursor) {
+	struct registry_state_watch* removed = *cursor;
+
+	*cursor = removed->next;
+	(void)cap_drop(removed->signal_capability);
+	free(removed);
+}
+
 static void notify_watches(const struct registry_advertisement* old_ad, const struct registry_advertisement* new_ad) {
 	struct registry_state_watch** cursor = &watches;
 
@@ -125,16 +145,19 @@ static void notify_watches(const struct registry_advertisement* old_ad, const st
 		               (new_ad != NULL && query_matches(&watch->query, new_ad));
 
 		if (cap_valid(watch->signal_capability, &valid) != SYSCALL_STATUS_OK || !valid) {
-			*cursor = watch->next;
-			free(watch);
+			remove_watch(cursor);
 			continue;
 		}
 		if (matches) {
 			struct signal_send_response response;
-			watch->counter++;
-			if (watch->counter == 0u) watch->counter = 1u;
-			(void)signal_send(
-					watch->signal_capability, watch->counter, 0u, 0u, 0u, SIGNAL_SEND_FLAG_COALESCE, &response);
+			uint64_t counter = watch->counter + 1u;
+			if (counter == 0u) counter = 1u;
+			if (signal_send(watch->signal_capability, counter, 0u, 0u, 0u, SIGNAL_SEND_FLAG_COALESCE, &response) !=
+					SYSCALL_STATUS_OK) {
+				remove_watch(cursor);
+				continue;
+			}
+			watch->counter = counter;
 		}
 		cursor = &watch->next;
 	}
@@ -156,16 +179,20 @@ static void prune_dead_advertisements(void) {
 	}
 }
 
-enum registry_status registry_state_advertise(process_id_t owner, const struct registry_service_selector* selector,
-		uint32_t minor, cap_id_t capability, cap_rights_t client_rights) {
+enum registry_status registry_state_advertise(process_id_t registry_pid, process_id_t owner,
+		const struct registry_service_selector* selector, uint32_t minor, cap_id_t capability,
+		cap_rights_t client_rights) {
 	struct registry_advertisement** cursor;
 	struct registry_advertisement* replacement;
+	enum registry_status validation;
 	bool valid = false;
 
-	if (owner == PROCESS_PID_INVALID || !registry_state_selector_valid(selector) || capability == CAP_ID_INVALID ||
-			client_rights == 0u)
+	if (registry_pid == PROCESS_PID_INVALID || owner == PROCESS_PID_INVALID ||
+			!registry_state_selector_valid(selector) || capability == CAP_ID_INVALID || client_rights == 0u)
 		return REGISTRY_STATUS_INVALID_ARGUMENT;
 	if (cap_valid(capability, &valid) != SYSCALL_STATUS_OK || !valid) return REGISTRY_STATUS_INVALID_ARGUMENT;
+	validation = validate_advertisement_capability(registry_pid, capability, client_rights);
+	if (validation != REGISTRY_STATUS_OK) return validation;
 	prune_dead_advertisements();
 	cursor = &advertisements;
 	while (*cursor != NULL && selector_compare(&(*cursor)->selector, selector) < 0) cursor = &(*cursor)->next;

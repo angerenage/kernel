@@ -5,8 +5,9 @@
 #include <runtime/registry.h>
 
 /* Add or replace an advertisement owned by one process. */
-enum registry_status registry_state_advertise(process_id_t owner, const struct registry_service_selector* selector,
-		uint32_t minor, cap_id_t capability, cap_rights_t client_rights);
+enum registry_status registry_state_advertise(process_id_t registry_pid, process_id_t owner,
+		const struct registry_service_selector* selector, uint32_t minor, cap_id_t capability,
+		cap_rights_t client_rights);
 
 /* Withdraw one live advertisement when the caller is its owner. */
 enum registry_status registry_state_withdraw(process_id_t owner, const struct registry_service_selector* selector);
