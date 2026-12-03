@@ -158,9 +158,8 @@ void id_table_deinit(struct id_table* table) {
 	free(storage);
 }
 
-static enum id_table_result id_table_alloc_internal(
+static enum id_table_result id_table_alloc_internal_locked(
 		struct id_table* table, void* object, id_table_id_t* out_id, bool reuse) {
-	struct irq_state state;
 	id_table_id_t id;
 	size_t index;
 	enum id_table_result result;
@@ -168,7 +167,6 @@ static enum id_table_result id_table_alloc_internal(
 	if (out_id != NULL) *out_id = ID_TABLE_ID_INVALID;
 	if (table == NULL || object == NULL || out_id == NULL) return ID_TABLE_INVALID_ARGUMENTS;
 
-	state = spinlock_lock_irqsave(&table->lock);
 	if (reuse && table->free_head != SIZE_MAX) {
 		index = table->free_head;
 		table->free_head = table->slots[index].next_free;
@@ -176,32 +174,45 @@ static enum id_table_result id_table_alloc_internal(
 	else {
 		index = table->high_watermark;
 		if (!id_table_id_for_index(table, index, &id)) {
-			spinlock_unlock_irqrestore(&table->lock, state);
 			return ID_TABLE_EXHAUSTED;
 		}
 		result = id_table_grow_locked(table, index + 1u);
 		if (result != ID_TABLE_OK) {
-			spinlock_unlock_irqrestore(&table->lock, state);
 			return result;
 		}
 		table->high_watermark++;
 	}
 
 	if (!id_table_id_for_index(table, index, &id)) {
-		spinlock_unlock_irqrestore(&table->lock, state);
 		return ID_TABLE_EXHAUSTED;
 	}
 	table->slots[index].object = object;
 	id_table_slot_set_allocated(table, index);
 	table->count++;
-	spinlock_unlock_irqrestore(&table->lock, state);
 
 	*out_id = id;
 	return ID_TABLE_OK;
 }
 
+static enum id_table_result id_table_alloc_internal(
+		struct id_table* table, void* object, id_table_id_t* out_id, bool reuse) {
+	struct irq_state state;
+	enum id_table_result result;
+
+	if (out_id != NULL) *out_id = ID_TABLE_ID_INVALID;
+	if (table == NULL || object == NULL || out_id == NULL) return ID_TABLE_INVALID_ARGUMENTS;
+	state = spinlock_lock_irqsave(&table->lock);
+	result = id_table_alloc_internal_locked(table, object, out_id, reuse);
+	spinlock_unlock_irqrestore(&table->lock, state);
+	return result;
+}
+
 enum id_table_result id_table_alloc(struct id_table* table, void* object, id_table_id_t* out_id) {
 	return id_table_alloc_internal(table, object, out_id, true);
+}
+
+enum id_table_result id_table_alloc_locked(struct id_table* table, void* object, id_table_id_t* out_id) {
+	return id_table_alloc_internal_locked(table, object, out_id, true);
 }
 
 enum id_table_result id_table_alloc_fresh(struct id_table* table, void* object, id_table_id_t* out_id) {

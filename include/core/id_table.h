@@ -65,6 +65,9 @@ void id_table_deinit(struct id_table* table);
 /* Allocate an ID and associate it with object, preferring a recycled ID. */
 enum id_table_result id_table_alloc(struct id_table* table, void* object, id_table_id_t* out_id);
 
+/* Allocate while the caller holds the table lock. The entry becomes visible when that lock is released. */
+enum id_table_result id_table_alloc_locked(struct id_table* table, void* object, id_table_id_t* out_id);
+
 /* Allocate an ID that has never previously been returned by this table. */
 enum id_table_result id_table_alloc_fresh(struct id_table* table, void* object, id_table_id_t* out_id);
 

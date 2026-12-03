@@ -361,30 +361,29 @@ cap_object_id_t cap_object_create(uint64_t object_id, struct channel* endpoint, 
 
 	object = cap_object_create_locked(object_id, endpoint, NULL, NULL, NULL, NULL, NULL);
 	if (object == NULL) return CAP_OBJECT_ID_INVALID;
-	/* Keep a creator reference while the freshly published table entry can already be removed by another CPU. */
 	(void)__atomic_add_fetch(&object->reference_count, 1u, __ATOMIC_RELAXED);
 
-	id_table_id_t id;
-	if (id_table_alloc(&cap_object_table, object, &id) != ID_TABLE_OK) {
-		cap_object_release(object);
-		cap_object_release(object);
-		return CAP_OBJECT_ID_INVALID;
-	}
-
 	state = spinlock_lock_irqsave(&cap_object_table.lock);
-	object->cap_object_id = id;
 	struct cap_object* existing = cap_object_find_locked(endpoint, object_id, NULL);
-	cap_object_id_t result_id = existing == NULL ? CAP_OBJECT_ID_INVALID : existing->cap_object_id;
-	spinlock_unlock_irqrestore(&cap_object_table.lock, state);
-	if (existing != object) {
-		struct cap_object* removed = NULL;
-		if (id_table_remove(&cap_object_table, id, (void**)&removed) == ID_TABLE_OK) cap_object_release(removed);
-		cap_object_release(object);
-		return result_id;
+	cap_object_id_t result_id;
+	if (existing != NULL) {
+		result_id = existing->cap_object_id;
 	}
-	if (out_created != NULL) *out_created = true;
+	else {
+		id_table_id_t id;
+		if (id_table_alloc_locked(&cap_object_table, object, &id) != ID_TABLE_OK) {
+			result_id = CAP_OBJECT_ID_INVALID;
+		}
+		else {
+			object->cap_object_id = id;
+			result_id = id;
+			if (out_created != NULL) *out_created = true;
+		}
+	}
+	spinlock_unlock_irqrestore(&cap_object_table.lock, state);
 
 	cap_object_release(object);
+	if (existing != NULL || result_id == CAP_OBJECT_ID_INVALID) cap_object_release(object);
 	return result_id;
 }
 
@@ -426,27 +425,27 @@ cap_object_id_t cap_object_create_kernel_observed(uint64_t object_id, cap_kernel
 	if (object == NULL) return CAP_OBJECT_ID_INVALID;
 	(void)__atomic_add_fetch(&object->reference_count, 1u, __ATOMIC_RELAXED);
 
-	id_table_id_t id;
-	if (id_table_alloc(&cap_object_table, object, &id) != ID_TABLE_OK) {
-		cap_object_release(object);
-		cap_object_release(object);
-		return CAP_OBJECT_ID_INVALID;
-	}
-
 	state = spinlock_lock_irqsave(&cap_object_table.lock);
-	object->cap_object_id = id;
 	struct cap_object* existing = cap_object_find_locked(NULL, object_id, handler);
-	cap_object_id_t result_id = existing == NULL ? CAP_OBJECT_ID_INVALID : existing->cap_object_id;
-	spinlock_unlock_irqrestore(&cap_object_table.lock, state);
-	if (existing != object) {
-		struct cap_object* removed = NULL;
-		if (id_table_remove(&cap_object_table, id, (void**)&removed) == ID_TABLE_OK) cap_object_release(removed);
-		cap_object_release(object);
-		return result_id;
+	cap_object_id_t result_id;
+	if (existing != NULL) {
+		result_id = existing->cap_object_id;
 	}
-	if (out_created != NULL) *out_created = true;
+	else {
+		id_table_id_t id;
+		if (id_table_alloc_locked(&cap_object_table, object, &id) != ID_TABLE_OK) {
+			result_id = CAP_OBJECT_ID_INVALID;
+		}
+		else {
+			object->cap_object_id = id;
+			result_id = id;
+			if (out_created != NULL) *out_created = true;
+		}
+	}
+	spinlock_unlock_irqrestore(&cap_object_table.lock, state);
 
 	cap_object_release(object);
+	if (existing != NULL || result_id == CAP_OBJECT_ID_INVALID) cap_object_release(object);
 	return result_id;
 }
 
