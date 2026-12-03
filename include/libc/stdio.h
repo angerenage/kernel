@@ -10,6 +10,22 @@
 
 typedef struct libc_file FILE;
 
+#ifdef RUNTIME_STDIO_TEST
+#define stdin runtime_stdin
+#define stdout runtime_stdout
+#define stderr runtime_stderr
+#define fopen runtime_fopen
+#define fclose runtime_fclose
+#define fread runtime_fread
+#define fwrite runtime_fwrite
+#define fseek runtime_fseek
+#define ftell runtime_ftell
+#define feof runtime_feof
+#define ferror runtime_ferror
+#define clearerr runtime_clearerr
+#define fflush runtime_fflush
+#endif
+
 extern FILE* stdin;
 extern FILE* stdout;
 extern FILE* stderr;
