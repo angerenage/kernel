@@ -333,7 +333,7 @@ fail:
 	return false;
 }
 
-bool bootstrap_launch_registry(struct init_state* init) {
+bool bootstrap_launch_registry(struct init_state* init, cap_id_t* out_process_cap) {
 	char init_pid_argument[32];
 	const char* arguments[] = {init_pid_argument};
 	struct program_capability_argument capability;
@@ -344,7 +344,7 @@ bool bootstrap_launch_registry(struct init_state* init) {
 	syscall_status_t status;
 	bool launched;
 
-	if (init == NULL || init->registry_cap != CAP_ID_INVALID) return false;
+	if (init == NULL || out_process_cap == NULL || *out_process_cap != CAP_ID_INVALID) return false;
 	status = process_self_info(&self);
 	if (status != SYSCALL_STATUS_OK || self.pid == PROCESS_PID_INVALID) return false;
 	if (snprintf(init_pid_argument, sizeof(init_pid_argument), "%llu", (unsigned long long)self.pid) <= 0) return false;
@@ -361,17 +361,26 @@ bool bootstrap_launch_registry(struct init_state* init) {
 			BOOTSTRAP_INPUT_NONE,
 			false,
 			&registry_pid,
-			NULL);
+			out_process_cap);
 	if (!launched) {
 		(void)signal_destroy(ready_cap);
 		return false;
 	}
 	status = signal_wait(ready_cap, &message);
 	(void)signal_destroy(ready_cap);
-	if (status != SYSCALL_STATUS_OK || message.sender != registry_pid || message.payload.args[0] == CAP_ID_INVALID)
+	if (status != SYSCALL_STATUS_OK || message.sender != registry_pid || message.payload.args[0] == CAP_ID_INVALID) {
+		(void)process_kill(*out_process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+		(void)process_wait(*out_process_cap, NULL);
+		*out_process_cap = CAP_ID_INVALID;
 		return false;
+	}
+	if (registry_set_capability(message.payload.args[0]) != SYSCALL_STATUS_OK) {
+		(void)process_kill(*out_process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+		(void)process_wait(*out_process_cap, NULL);
+		*out_process_cap = CAP_ID_INVALID;
+		return false;
+	}
 	init->registry_cap = message.payload.args[0];
-	if (registry_set_capability(init->registry_cap) != SYSCALL_STATUS_OK) return false;
 	return true;
 }
 

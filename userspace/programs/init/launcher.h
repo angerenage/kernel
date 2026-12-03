@@ -7,8 +7,8 @@
 
 #include "init.h"
 
-/* Start the registry and receive its delegable service capability. */
-bool bootstrap_launch_registry(struct init_state* init);
+/* Start the registry, receive its delegable service capability, and retain process authority. */
+bool bootstrap_launch_registry(struct init_state* init, cap_id_t* out_process_cap);
 
 /* Load and start one supervised userspace boot module with arguments and application capabilities. */
 bool bootstrap_launch(const struct init_state* init, const char* module_name, const char* description, size_t argc,

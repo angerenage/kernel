@@ -23,6 +23,7 @@
 #include <system/time.h>
 #include <runtime/device_manager.h>
 #include <runtime/program.h>
+#include <runtime/registry.h>
 #include <runtime/vfs.h>
 
 #include "configuration.h"
@@ -52,7 +53,8 @@
 static process_id_t supervisor_pid = PROCESS_PID_INVALID;
 
 enum supervised_process_id {
-	SUPERVISED_VFS = 0u,
+	SUPERVISED_REGISTRY = 0u,
+	SUPERVISED_VFS,
 	SUPERVISED_BOOTFS,
 	SUPERVISED_TERMINAL,
 	SUPERVISED_TTY_SESSION,
@@ -662,9 +664,10 @@ static bool watch_service(cap_id_t activity, const struct registry_service_selec
 	return result.status == REGISTRY_STATUS_OK && result.transport_status == SYSCALL_STATUS_OK;
 }
 
-int supervisor_run(const struct init_state* init) {
+int supervisor_run(struct init_state* init, cap_id_t registry_process_cap) {
 	struct init_configuration configuration;
 	struct supervised_process processes[SUPERVISED_PROCESS_COUNT] = {
+		[SUPERVISED_REGISTRY] = {.description = "registry"},
 		[SUPERVISED_VFS] = {.description = "VFS"},
 		[SUPERVISED_BOOTFS] = {.description = "bootfs"},
 		[SUPERVISED_TERMINAL] = {.description = "terminal"},
@@ -718,6 +721,15 @@ int supervisor_run(const struct init_state* init) {
 		.major = DEVICE_MANAGER_PROTOCOL_VERSION_MAJOR,
 		.service = DEVICE_MANAGER_SERVICE_NAME,
 	};
+	const struct registry_service_selector* watched_services[] = {
+		&vfs_selector,
+		&bootfs_selector,
+		&terminal_selector,
+		&tty_session_selector,
+		&text_input_selector,
+		&loader_selector,
+		&device_manager_selector,
+	};
 	bool bootfs_mounted = false;
 	bool bootfs_at_root = true;
 	bool bootfs_started = false;
@@ -736,6 +748,8 @@ int supervisor_run(const struct init_state* init) {
 	bool tty_session_ready = false;
 	bool shell_started = false;
 	bool loader_started = false;
+	bool registry_restart_pending = false;
+	bool registry_watches_ready = false;
 	bool vfs_ready = false;
 	bool vfs_started = false;
 	const char* text_input_layout_override_path;
@@ -747,7 +761,7 @@ int supervisor_run(const struct init_state* init) {
 	cap_id_t registry_activity = CAP_ID_INVALID;
 	syscall_status_t status;
 
-	if (init == NULL || init->registry_cap == CAP_ID_INVALID) return 1;
+	if (init == NULL || init->registry_cap == CAP_ID_INVALID || registry_process_cap == CAP_ID_INVALID) return 1;
 	if (!text_input_layout_override(init, &text_input_layout_override_path)) {
 		printf("init: invalid or duplicate %s boot option\n", TEXT_INPUT_LAYOUT_OPTION);
 		return 1;
@@ -758,14 +772,7 @@ int supervisor_run(const struct init_state* init) {
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
 	status = signal_create(&registry_activity);
-	if (status != SYSCALL_STATUS_OK || !watch_service(registry_activity, &vfs_selector) ||
-			!watch_service(registry_activity, &bootfs_selector) ||
-			!watch_service(registry_activity, &terminal_selector) ||
-			!watch_service(registry_activity, &tty_session_selector) ||
-			!watch_service(registry_activity, &text_input_selector) ||
-			!watch_service(registry_activity, &loader_selector) ||
-			!watch_service(registry_activity, &device_manager_selector))
-		return 1;
+	if (status != SYSCALL_STATUS_OK) return 1;
 	status = channel_create(&supervisor_endpoint, &supervisor_activity);
 	if (status == SYSCALL_STATUS_OK)
 		status = cap_publish(
@@ -783,7 +790,46 @@ int supervisor_run(const struct init_state* init) {
 		};
 		if (!spawn_worker(self.self_cap, (uintptr_t)monitor_registry, &argument, sizeof(argument))) return 1;
 	}
+	process_begin_launch(&processes[SUPERVISED_REGISTRY]);
+	if (!process_started(&processes[SUPERVISED_REGISTRY],
+				SUPERVISED_REGISTRY,
+				self.self_cap,
+				supervisor_control,
+				registry_process_cap))
+		return 1;
 	for (;;) {
+		if (processes[SUPERVISED_REGISTRY].state == SUPERVISED_PROCESS_STOPPED) {
+			cap_id_t process_cap = CAP_ID_INVALID;
+			process_begin_launch(&processes[SUPERVISED_REGISTRY]);
+			bool launched = bootstrap_launch_registry(init, &process_cap);
+			if (!process_finish_launch(&processes[SUPERVISED_REGISTRY],
+						SUPERVISED_REGISTRY,
+						self.self_cap,
+						supervisor_control,
+						launched,
+						process_cap))
+				return 1;
+			continue;
+		}
+		if (processes[SUPERVISED_REGISTRY].state != SUPERVISED_PROCESS_RUNNING) goto wait_for_event;
+		if (registry_restart_pending) goto wait_for_event;
+		if (!registry_watches_ready) {
+			bool watched = true;
+			for (size_t i = 0u; i < sizeof(watched_services) / sizeof(watched_services[0]); i++)
+				if (!watch_service(registry_activity, watched_services[i])) watched = false;
+			if (!watched) {
+				registry_restart_pending = true;
+				(void)process_kill(processes[SUPERVISED_REGISTRY].process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+				goto wait_for_event;
+			}
+			registry_watches_ready = true;
+			continue;
+		}
+		{
+			bool registry_valid = false;
+			if (cap_valid(init->registry_cap, &registry_valid) != SYSCALL_STATUS_OK || !registry_valid)
+				goto wait_for_event;
+		}
 		if (!vfs_started && processes[SUPERVISED_VFS].state == SUPERVISED_PROCESS_STOPPED) {
 			cap_id_t process_cap = CAP_ID_INVALID;
 			process_begin_launch(&processes[SUPERVISED_VFS]);
@@ -1027,6 +1073,7 @@ int supervisor_run(const struct init_state* init) {
 				continue;
 			}
 		}
+	wait_for_event:;
 		bool handled_event = false;
 		for (;;) {
 			struct cap_request call;
@@ -1070,6 +1117,38 @@ int supervisor_run(const struct init_state* init) {
 					(unsigned long long)event.exit_code);
 			process->process_cap = CAP_ID_INVALID;
 			switch (event.process) {
+			case SUPERVISED_REGISTRY:
+				(void)registry_set_capability(CAP_ID_INVALID);
+				init->registry_cap = CAP_ID_INVALID;
+				registry_restart_pending = false;
+				registry_watches_ready = false;
+				vfs_started = false;
+				vfs_ready = false;
+				bootfs_started = false;
+				bootfs_mounted = false;
+				bootfs_at_root = true;
+				terminal_started = false;
+				terminal_ready = false;
+				terminal_available = false;
+				tty_session_started = false;
+				tty_session_ready = false;
+				loader_started = false;
+				input_manager_started = false;
+				keyboard_controller_started = false;
+				text_input_started = false;
+				device_manager_started = false;
+				shell_started = false;
+				configured_mounts_ready = false;
+				driver_catalog_updated = false;
+				memset(configured_mounts, 0, sizeof(configured_mounts));
+				(void)display_set_standard_streams(CAP_ID_INVALID, init->serial_stream_cap, init->serial_stream_cap);
+				for (enum supervised_process_id id = SUPERVISED_VFS; id < SUPERVISED_PROCESS_COUNT; id++) {
+					if (processes[id].state == SUPERVISED_PROCESS_RUNNING)
+						(void)process_kill(processes[id].process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+					else if (processes[id].state == SUPERVISED_PROCESS_DISABLED)
+						processes[id].state = SUPERVISED_PROCESS_STOPPED;
+				}
+				break;
 			case SUPERVISED_VFS:
 				vfs_started = false;
 				vfs_ready = false;
