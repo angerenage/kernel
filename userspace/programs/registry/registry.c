@@ -11,6 +11,7 @@ struct registry_advertisement {
 	uint32_t minor;
 	process_id_t owner;
 	cap_id_t capability;
+	uint64_t liveness_object_id;
 	cap_rights_t client_rights;
 	struct registry_advertisement* next;
 };
@@ -28,11 +29,22 @@ struct registry_state_watch {
 static struct registry_advertisement* advertisements;
 static struct registry_state_watch* watches;
 static uint64_t next_watch_id = 1u;
+static uint64_t next_liveness_object_id = REGISTRY_SERVICE_OBJECT_ID + 1u;
 static channel_id_t registry_endpoint = CHANNEL_ID_INVALID;
 
 bool registry_state_initialize(channel_id_t endpoint) {
 	if (endpoint == CHANNEL_ID_INVALID || registry_endpoint != CHANNEL_ID_INVALID) return false;
 	registry_endpoint = endpoint;
+	return true;
+}
+
+static bool publish_liveness_object(process_id_t owner, uint64_t* out_object_id) {
+	uint64_t object_id;
+
+	if (owner == PROCESS_PID_INVALID || out_object_id == NULL || next_liveness_object_id == 0u) return false;
+	object_id = next_liveness_object_id++;
+	if (cap_publish(registry_endpoint, object_id, owner, CAP_READ, NULL) != SYSCALL_STATUS_OK) return false;
+	*out_object_id = object_id;
 	return true;
 }
 
@@ -183,6 +195,7 @@ static void prune_dead_advertisements(void) {
 			continue;
 		}
 		*cursor = ad->next;
+		(void)cap_unpublish(registry_endpoint, ad->liveness_object_id);
 		notify_watches(ad, NULL);
 		free(ad);
 	}
@@ -216,6 +229,7 @@ enum registry_status registry_state_advertise(process_id_t registry_pid, process
 			.minor = minor,
 			.owner = owner,
 			.capability = capability,
+			.liveness_object_id = current->liveness_object_id,
 			.client_rights = client_rights,
 			.next = current->next,
 		};
@@ -230,11 +244,17 @@ enum registry_status registry_state_advertise(process_id_t registry_pid, process
 	}
 	replacement = malloc(sizeof(*replacement));
 	if (replacement == NULL) return REGISTRY_STATUS_NO_MEMORY;
+	uint64_t liveness_object_id;
+	if (!publish_liveness_object(owner, &liveness_object_id)) {
+		free(replacement);
+		return REGISTRY_STATUS_RESOURCE_FAILURE;
+	}
 	*replacement = (struct registry_advertisement){
 		.selector = *selector,
 		.minor = minor,
 		.owner = owner,
 		.capability = capability,
+		.liveness_object_id = liveness_object_id,
 		.client_rights = client_rights,
 		.next = *cursor,
 	};
@@ -255,6 +275,7 @@ enum registry_status registry_state_withdraw(process_id_t owner, const struct re
 	struct registry_advertisement* removed = *cursor;
 	if (cap_drop(removed->capability) != SYSCALL_STATUS_OK) return REGISTRY_STATUS_RESOURCE_FAILURE;
 	*cursor = removed->next;
+	(void)cap_unpublish(registry_endpoint, removed->liveness_object_id);
 	notify_watches(removed, NULL);
 	free(removed);
 	return REGISTRY_STATUS_OK;
@@ -459,8 +480,7 @@ enum registry_status registry_state_watch(process_id_t owner, const struct regis
 		.counter = 1u,
 		.next = watches,
 	};
-	watch->liveness_object_id = watch->id + 1u;
-	if (cap_publish(registry_endpoint, watch->liveness_object_id, owner, CAP_READ, NULL) != SYSCALL_STATUS_OK) {
+	if (!publish_liveness_object(owner, &watch->liveness_object_id)) {
 		free(watch);
 		return REGISTRY_STATUS_RESOURCE_FAILURE;
 	}
@@ -486,11 +506,24 @@ enum registry_status registry_state_unwatch(process_id_t owner, uint64_t subscri
 }
 
 void registry_state_handle_channel_event(const struct channel_event* event) {
+	struct registry_advertisement** advertisement_cursor;
 	struct registry_state_watch** cursor;
 
 	if (event == NULL || event->type != CHANNEL_EVENT_CAP_ZERO_GRANTS || event->reserved != 0u ||
 			event->object_id <= REGISTRY_SERVICE_OBJECT_ID)
 		return;
+	advertisement_cursor = &advertisements;
+	while (*advertisement_cursor != NULL && (*advertisement_cursor)->liveness_object_id != event->object_id)
+		advertisement_cursor = &(*advertisement_cursor)->next;
+	if (*advertisement_cursor != NULL) {
+		struct registry_advertisement* removed = *advertisement_cursor;
+		*advertisement_cursor = removed->next;
+		(void)cap_unpublish(registry_endpoint, removed->liveness_object_id);
+		(void)cap_drop(removed->capability);
+		notify_watches(removed, NULL);
+		free(removed);
+		return;
+	}
 	cursor = &watches;
 	while (*cursor != NULL && (*cursor)->liveness_object_id != event->object_id) cursor = &(*cursor)->next;
 	if (*cursor != NULL) remove_watch(cursor);
