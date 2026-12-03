@@ -40,24 +40,33 @@ static bool dispatch_request(const struct cap_request* request, const void* data
 	}
 	case REGISTRY_OP_ADVERTISE: {
 		const struct registry_advertise_request* advertise = data;
+		struct registry_advertise_transaction* transaction = NULL;
 		struct registry_response response;
+		bool replied;
 		if (request->request_size != sizeof(*advertise) || request->response_capacity < sizeof(response))
 			return reply_request(request->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
-		response.status = registry_state_advertise(registry_pid,
+		response.status = registry_state_advertise_prepare(registry_pid,
 				request->caller,
 				&advertise->selector,
 				advertise->minor,
 				advertise->capability,
-				advertise->client_rights);
-		return reply_request(request->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
+				advertise->client_rights,
+				&transaction);
+		replied = reply_request(request->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
+		registry_state_advertise_finish(transaction, replied && response.status == REGISTRY_STATUS_OK);
+		return replied;
 	}
 	case REGISTRY_OP_WITHDRAW: {
 		const struct registry_withdraw_request* withdraw = data;
+		struct registry_withdraw_transaction* transaction = NULL;
 		struct registry_response response;
+		bool replied;
 		if (request->request_size != sizeof(*withdraw) || request->response_capacity < sizeof(response))
 			return reply_request(request->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
-		response.status = registry_state_withdraw(request->caller, &withdraw->selector);
-		return reply_request(request->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
+		response.status = registry_state_withdraw_prepare(request->caller, &withdraw->selector, &transaction);
+		replied = reply_request(request->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
+		registry_state_withdraw_finish(transaction, replied && response.status == REGISTRY_STATUS_OK);
+		return replied;
 	}
 	case REGISTRY_OP_ACQUIRE: {
 		const struct registry_acquire_request* acquire = data;
@@ -155,16 +164,20 @@ static bool dispatch_request(const struct cap_request* request, const void* data
 				request->caller, &watch->query, watch->signal_capability, &response.subscription_id, &response.counter);
 		replied = reply_request(request->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
 		if (!replied && response.status == REGISTRY_STATUS_OK)
-			(void)registry_state_unwatch(request->caller, response.subscription_id);
+			registry_state_discard_watch(request->caller, response.subscription_id);
 		return replied;
 	}
 	case REGISTRY_OP_UNWATCH: {
 		const struct registry_unwatch_request* unwatch = data;
+		struct registry_unwatch_transaction* transaction = NULL;
 		struct registry_response response;
+		bool replied;
 		if (request->request_size != sizeof(*unwatch) || request->response_capacity < sizeof(response))
 			return reply_request(request->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
-		response.status = registry_state_unwatch(request->caller, unwatch->subscription_id);
-		return reply_request(request->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
+		response.status = registry_state_unwatch_prepare(request->caller, unwatch->subscription_id, &transaction);
+		replied = reply_request(request->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
+		registry_state_unwatch_finish(transaction, replied && response.status == REGISTRY_STATUS_OK);
+		return replied;
 	}
 	default:
 		return reply_request(request->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);

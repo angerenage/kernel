@@ -26,6 +26,22 @@ struct registry_state_watch {
 	struct registry_state_watch* next;
 };
 
+struct registry_advertise_transaction {
+	struct registry_advertisement** cursor;
+	struct registry_advertisement* current;
+	struct registry_advertisement* replacement;
+};
+
+struct registry_withdraw_transaction {
+	struct registry_advertisement** cursor;
+	struct registry_advertisement* removed;
+};
+
+struct registry_unwatch_transaction {
+	struct registry_state_watch** cursor;
+	struct registry_state_watch* removed;
+};
+
 static struct registry_advertisement* advertisements;
 static struct registry_state_watch* watches;
 static uint64_t next_watch_id = 1u;
@@ -201,17 +217,20 @@ static void prune_dead_advertisements(void) {
 	}
 }
 
-enum registry_status registry_state_advertise(process_id_t registry_pid, process_id_t owner,
+enum registry_status registry_state_advertise_prepare(process_id_t registry_pid, process_id_t owner,
 		const struct registry_service_selector* selector, uint32_t minor, cap_id_t capability,
-		cap_rights_t client_rights) {
+		cap_rights_t client_rights, struct registry_advertise_transaction** out_transaction) {
 	struct registry_advertisement** cursor;
+	struct registry_advertise_transaction* transaction;
 	struct registry_advertisement* replacement;
 	enum registry_status validation;
 	bool valid = false;
 
 	if (registry_pid == PROCESS_PID_INVALID || owner == PROCESS_PID_INVALID ||
-			!registry_state_selector_valid(selector) || capability == CAP_ID_INVALID || client_rights == 0u)
+			!registry_state_selector_valid(selector) || capability == CAP_ID_INVALID || client_rights == 0u ||
+			out_transaction == NULL)
 		return REGISTRY_STATUS_INVALID_ARGUMENT;
+	*out_transaction = NULL;
 	if (cap_valid(capability, &valid) != SYSCALL_STATUS_OK || !valid) return REGISTRY_STATUS_INVALID_ARGUMENT;
 	validation = validate_advertisement_capability(registry_pid, capability, client_rights);
 	if (validation != REGISTRY_STATUS_OK) return validation;
@@ -222,8 +241,13 @@ enum registry_status registry_state_advertise(process_id_t registry_pid, process
 		struct registry_advertisement* current = *cursor;
 		if (current->owner != owner) return REGISTRY_STATUS_CONFLICT;
 		if (advertisement_same(current, minor, capability, client_rights)) return REGISTRY_STATUS_OK;
+		transaction = malloc(sizeof(*transaction));
+		if (transaction == NULL) return REGISTRY_STATUS_NO_MEMORY;
 		replacement = malloc(sizeof(*replacement));
-		if (replacement == NULL) return REGISTRY_STATUS_NO_MEMORY;
+		if (replacement == NULL) {
+			free(transaction);
+			return REGISTRY_STATUS_NO_MEMORY;
+		}
 		*replacement = (struct registry_advertisement){
 			.selector = *selector,
 			.minor = minor,
@@ -233,20 +257,25 @@ enum registry_status registry_state_advertise(process_id_t registry_pid, process
 			.client_rights = client_rights,
 			.next = current->next,
 		};
-		if (current->capability != capability && cap_drop(current->capability) != SYSCALL_STATUS_OK) {
-			free(replacement);
-			return REGISTRY_STATUS_RESOURCE_FAILURE;
-		}
-		*cursor = replacement;
-		notify_watches(current, replacement);
-		free(current);
+		*transaction = (struct registry_advertise_transaction){
+			.cursor = cursor,
+			.current = current,
+			.replacement = replacement,
+		};
+		*out_transaction = transaction;
 		return REGISTRY_STATUS_OK;
 	}
+	transaction = malloc(sizeof(*transaction));
+	if (transaction == NULL) return REGISTRY_STATUS_NO_MEMORY;
 	replacement = malloc(sizeof(*replacement));
-	if (replacement == NULL) return REGISTRY_STATUS_NO_MEMORY;
+	if (replacement == NULL) {
+		free(transaction);
+		return REGISTRY_STATUS_NO_MEMORY;
+	}
 	uint64_t liveness_object_id;
 	if (!publish_liveness_object(owner, &liveness_object_id)) {
 		free(replacement);
+		free(transaction);
 		return REGISTRY_STATUS_RESOURCE_FAILURE;
 	}
 	*replacement = (struct registry_advertisement){
@@ -258,27 +287,67 @@ enum registry_status registry_state_advertise(process_id_t registry_pid, process
 		.client_rights = client_rights,
 		.next = *cursor,
 	};
-	*cursor = replacement;
-	notify_watches(NULL, replacement);
+	*transaction = (struct registry_advertise_transaction){
+		.cursor = cursor,
+		.replacement = replacement,
+	};
+	*out_transaction = transaction;
 	return REGISTRY_STATUS_OK;
 }
 
-enum registry_status registry_state_withdraw(process_id_t owner, const struct registry_service_selector* selector) {
+void registry_state_advertise_finish(struct registry_advertise_transaction* transaction, bool commit) {
+	struct registry_advertisement* current;
+	struct registry_advertisement* replacement;
+
+	if (transaction == NULL) return;
+	current = transaction->current;
+	replacement = transaction->replacement;
+	if (!commit) {
+		if (current == NULL) (void)cap_unpublish(registry_endpoint, replacement->liveness_object_id);
+		free(replacement);
+		free(transaction);
+		return;
+	}
+	if (current != NULL && current->capability != replacement->capability) (void)cap_drop(current->capability);
+	*transaction->cursor = replacement;
+	notify_watches(current, replacement);
+	free(current);
+	free(transaction);
+}
+
+enum registry_status registry_state_withdraw_prepare(process_id_t owner,
+		const struct registry_service_selector* selector, struct registry_withdraw_transaction** out_transaction) {
 	struct registry_advertisement** cursor;
-	if (owner == PROCESS_PID_INVALID || !registry_state_selector_valid(selector))
+	struct registry_withdraw_transaction* transaction;
+
+	if (owner == PROCESS_PID_INVALID || !registry_state_selector_valid(selector) || out_transaction == NULL)
 		return REGISTRY_STATUS_INVALID_ARGUMENT;
+	*out_transaction = NULL;
 	prune_dead_advertisements();
 	cursor = &advertisements;
 	while (*cursor != NULL && selector_compare(&(*cursor)->selector, selector) < 0) cursor = &(*cursor)->next;
 	if (*cursor == NULL || selector_compare(&(*cursor)->selector, selector) != 0) return REGISTRY_STATUS_NOT_FOUND;
 	if ((*cursor)->owner != owner) return REGISTRY_STATUS_DENIED;
-	struct registry_advertisement* removed = *cursor;
-	if (cap_drop(removed->capability) != SYSCALL_STATUS_OK) return REGISTRY_STATUS_RESOURCE_FAILURE;
-	*cursor = removed->next;
-	(void)cap_unpublish(registry_endpoint, removed->liveness_object_id);
-	notify_watches(removed, NULL);
-	free(removed);
+	transaction = malloc(sizeof(*transaction));
+	if (transaction == NULL) return REGISTRY_STATUS_NO_MEMORY;
+	*transaction = (struct registry_withdraw_transaction){.cursor = cursor, .removed = *cursor};
+	*out_transaction = transaction;
 	return REGISTRY_STATUS_OK;
+}
+
+void registry_state_withdraw_finish(struct registry_withdraw_transaction* transaction, bool commit) {
+	struct registry_advertisement* removed;
+
+	if (transaction == NULL) return;
+	removed = transaction->removed;
+	if (commit) {
+		(void)cap_drop(removed->capability);
+		*transaction->cursor = removed->next;
+		(void)cap_unpublish(registry_endpoint, removed->liveness_object_id);
+		notify_watches(removed, NULL);
+		free(removed);
+	}
+	free(transaction);
 }
 
 static void fill_service_info(const struct registry_advertisement* ad, struct registry_service_info* info) {
@@ -494,15 +563,36 @@ enum registry_status registry_state_watch(process_id_t owner, const struct regis
 	return REGISTRY_STATUS_OK;
 }
 
-enum registry_status registry_state_unwatch(process_id_t owner, uint64_t subscription_id) {
+enum registry_status registry_state_unwatch_prepare(
+		process_id_t owner, uint64_t subscription_id, struct registry_unwatch_transaction** out_transaction) {
 	struct registry_state_watch** cursor;
-	if (owner == PROCESS_PID_INVALID || subscription_id == 0u) return REGISTRY_STATUS_INVALID_ARGUMENT;
+	struct registry_unwatch_transaction* transaction;
+
+	if (owner == PROCESS_PID_INVALID || subscription_id == 0u || out_transaction == NULL)
+		return REGISTRY_STATUS_INVALID_ARGUMENT;
+	*out_transaction = NULL;
 	cursor = &watches;
 	while (*cursor != NULL && (*cursor)->id != subscription_id) cursor = &(*cursor)->next;
 	if (*cursor == NULL) return REGISTRY_STATUS_NOT_FOUND;
 	if ((*cursor)->owner != owner) return REGISTRY_STATUS_DENIED;
-	remove_watch(cursor);
+	transaction = malloc(sizeof(*transaction));
+	if (transaction == NULL) return REGISTRY_STATUS_NO_MEMORY;
+	*transaction = (struct registry_unwatch_transaction){.cursor = cursor, .removed = *cursor};
+	*out_transaction = transaction;
 	return REGISTRY_STATUS_OK;
+}
+
+void registry_state_unwatch_finish(struct registry_unwatch_transaction* transaction, bool commit) {
+	if (transaction == NULL) return;
+	if (commit && *transaction->cursor == transaction->removed) remove_watch(transaction->cursor);
+	free(transaction);
+}
+
+void registry_state_discard_watch(process_id_t owner, uint64_t subscription_id) {
+	struct registry_state_watch** cursor = &watches;
+
+	while (*cursor != NULL && (*cursor)->id != subscription_id) cursor = &(*cursor)->next;
+	if (*cursor != NULL && (*cursor)->owner == owner) remove_watch(cursor);
 }
 
 void registry_state_handle_channel_event(const struct channel_event* event) {
