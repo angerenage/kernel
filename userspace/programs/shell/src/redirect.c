@@ -271,7 +271,7 @@ static bool open_redirect(const struct shell* shell, const struct shell_redirect
 		}
 	}
 	slot->file = node.capability;
-	slot->offset = redirect->kind == SHELL_REDIRECT_APPEND ? node.info.size : 0u;
+	slot->offset = 0u;
 	slot->active = true;
 	return true;
 }

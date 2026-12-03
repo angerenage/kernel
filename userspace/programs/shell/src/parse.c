@@ -11,7 +11,6 @@ enum token_kind {
 	TOKEN_PIPE,
 	TOKEN_INPUT,
 	TOKEN_OUTPUT,
-	TOKEN_APPEND,
 };
 
 struct token {
@@ -59,8 +58,7 @@ static enum shell_parse_result next_token(struct lexer* lexer, struct token* out
 			out->kind = TOKEN_INPUT;
 		}
 		else if (lexer->index < lexer->size && lexer->input[lexer->index] == '>') {
-			lexer->index++;
-			out->kind = TOKEN_APPEND;
+			return SHELL_PARSE_UNSUPPORTED_OPERATOR;
 		}
 		else {
 			if (lexer->index < lexer->size && lexer->input[lexer->index] == '&')
@@ -196,9 +194,7 @@ enum shell_parse_result shell_parse_line(const char* line, size_t size, struct s
 			}
 		}
 		else {
-			enum shell_redirection_kind kind = token.kind == TOKEN_INPUT    ? SHELL_REDIRECT_INPUT
-			                                   : token.kind == TOKEN_APPEND ? SHELL_REDIRECT_APPEND
-			                                                                : SHELL_REDIRECT_OUTPUT;
+			enum shell_redirection_kind kind = token.kind == TOKEN_INPUT ? SHELL_REDIRECT_INPUT : SHELL_REDIRECT_OUTPUT;
 			result = next_token(&lexer, &token);
 			if (result != SHELL_PARSE_OK) goto fail;
 			if (token.kind != TOKEN_WORD) {

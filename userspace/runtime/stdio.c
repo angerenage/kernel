@@ -45,7 +45,6 @@ struct file_mode {
 	bool writable;
 	bool create;
 	bool truncate;
-	bool append;
 };
 
 static FILE standard_input = {
@@ -164,7 +163,7 @@ static bool file_mode_parse(const char* mode, struct file_mode* out_mode) {
 
 	if (mode == NULL || out_mode == NULL) return false;
 	initial = mode[0];
-	if (initial != 'r' && initial != 'w' && initial != 'a') return false;
+	if (initial != 'r' && initial != 'w') return false;
 	for (size_t index = 1u; mode[index] != '\0'; index++) {
 		if (mode[index] == 'b' && !binary) binary = true;
 		else if (mode[index] == '+' && !update) update = true;
@@ -173,9 +172,8 @@ static bool file_mode_parse(const char* mode, struct file_mode* out_mode) {
 	*out_mode = (struct file_mode){
 		.readable = initial == 'r' || update,
 		.writable = initial != 'r' || update,
-		.create = initial != 'r',
+		.create = initial == 'w',
 		.truncate = initial == 'w',
-		.append = initial == 'a',
 	};
 	return true;
 }
@@ -235,7 +233,7 @@ FILE* fopen(const char* restrict path, const char* restrict mode) {
 	*stream = (FILE){
 		.kind = FILE_KIND_VFS,
 		.capability = node.capability,
-		.offset = parsed_mode.append ? node.info.size : 0u,
+		.offset = 0u,
 		.readable = parsed_mode.readable,
 		.writable = parsed_mode.writable,
 	};

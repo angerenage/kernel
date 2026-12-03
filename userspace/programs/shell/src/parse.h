@@ -6,7 +6,6 @@
 enum shell_redirection_kind {
 	SHELL_REDIRECT_INPUT,
 	SHELL_REDIRECT_OUTPUT,
-	SHELL_REDIRECT_APPEND,
 };
 
 struct shell_redirection {

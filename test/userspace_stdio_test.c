@@ -18,6 +18,7 @@ static bool first_read_entered;
 static bool release_first_read;
 static size_t read_calls;
 static size_t dropped_capabilities;
+static size_t open_calls;
 
 size_t runtime_stdio_active_operations(FILE* stream);
 bool runtime_stdio_is_closing(FILE* stream);
@@ -75,6 +76,7 @@ struct filesystem_call_result filesystem_directory_open(cap_id_t directory_cap, 
 	(void)path;
 	(void)path_size;
 	(void)rights;
+	open_calls++;
 	return open_file(out_node);
 }
 
@@ -226,8 +228,19 @@ static bool flush_reports_stream_state(void) {
 	return ferror(stdin) == 0;
 }
 
+static bool append_modes_are_rejected_before_open(void) {
+	static const char* const append_modes[] = {"a", "ab", "a+", "ab+", "a+b"};
+	size_t calls = open_calls;
+
+	for (size_t i = 0u; i < sizeof(append_modes) / sizeof(append_modes[0]); i++) {
+		if (fopen("file", append_modes[i]) != NULL) return false;
+	}
+	return open_calls == calls;
+}
+
 int main(void) {
 	if (!concurrent_close_waits_for_lock_waiters()) return 1;
 	if (!flush_reports_stream_state()) return 2;
+	if (!append_modes_are_rejected_before_open()) return 3;
 	return 0;
 }
