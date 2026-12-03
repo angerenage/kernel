@@ -17,6 +17,7 @@ syscall_result_t cap_call_syscall(
 syscall_status_t cap_publish(
 		channel_id_t endpoint_id, uint64_t object_id, process_id_t target, cap_rights_t rights, cap_id_t* out) {
 	cap_id_t cap_id = CAP_ID_INVALID;
+	if (out != NULL) *out = CAP_ID_INVALID;
 	syscall_result_t result = syscall(SYSCALL_CAP_CREATE,
 			(uintptr_t)endpoint_id,
 			(uintptr_t)target,
@@ -57,6 +58,7 @@ syscall_status_t cap_publish(
 static syscall_status_t cap_delegate_with_flags(
 		cap_id_t source, process_id_t target, cap_rights_t rights, enum cap_delegate_flag flags, cap_id_t* out) {
 	cap_id_t cap_id = CAP_ID_INVALID;
+	if (out != NULL) *out = CAP_ID_INVALID;
 	syscall_result_t result = syscall(SYSCALL_CAP_DELEGATE,
 			(uintptr_t)source,
 			(uintptr_t)target,
@@ -105,6 +107,7 @@ syscall_status_t cap_delegate_peer(cap_id_t source, process_id_t target, cap_rig
 syscall_status_t cap_derive(
 		cap_id_t base, process_id_t target, uint64_t object_id, cap_rights_t rights, cap_id_t* out) {
 	cap_id_t cap_id = CAP_ID_INVALID;
+	if (out != NULL) *out = CAP_ID_INVALID;
 	syscall_result_t result = syscall(SYSCALL_CAP_DERIVE,
 			(uintptr_t)base,
 			(uintptr_t)target,
@@ -208,6 +211,7 @@ syscall_status_t cap_valid(cap_id_t cap, bool* out_valid) {
 syscall_status_t cap_call(cap_id_t cap, const void* request, size_t request_size, void* response,
 		size_t response_capacity, size_t* result_value) {
 	syscall_result_t result;
+	if (result_value != NULL) *result_value = 0u;
 
 	if (cap == CAP_ID_INVALID) {
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(cap);

@@ -6,6 +6,8 @@
 #include "syscall.h"
 
 syscall_status_t channel_create(channel_id_t* out_id, cap_id_t* out_activity_signal) {
+	if (out_id != NULL) *out_id = CHANNEL_ID_INVALID;
+	if (out_activity_signal != NULL) *out_activity_signal = CAP_ID_INVALID;
 	syscall_result_t result =
 			syscall(SYSCALL_CHANNEL_CREATE, (uintptr_t)out_id, (uintptr_t)out_activity_signal, 0u, 0u, 0u, 0u);
 
@@ -33,11 +35,12 @@ syscall_status_t channel_create(channel_id_t* out_id, cap_id_t* out_activity_sig
 
 syscall_status_t channel_event_recv(channel_id_t channel, struct channel_event* out_event, bool* out_received) {
 	syscall_result_t result;
+	if (out_received != NULL) *out_received = false;
 	if (out_event == NULL) {
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(out_event);
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	}
-	if (out_received != NULL) *out_received = false;
+	*out_event = (struct channel_event){0};
 	result = syscall(SYSCALL_CHANNEL_EVENT_RECV, (uintptr_t)channel, (uintptr_t)out_event, 0u, 0u, 0u, 0u);
 	if (result.status == SYSCALL_STATUS_OK && out_received != NULL) *out_received = result.value != 0u;
 	return result.status;
@@ -61,16 +64,17 @@ syscall_status_t channel_destroy(channel_id_t channel_id) {
 syscall_status_t channel_recv(channel_id_t endpoint_id, struct cap_request* out_request, void* request_buffer,
 		size_t request_buffer_size, bool* out_received) {
 	syscall_result_t result;
+	if (out_received != NULL) *out_received = false;
 
 	if (out_request == NULL) {
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(out_request);
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	}
+	*out_request = (struct cap_request){0};
 	if (request_buffer_size != 0u && request_buffer == NULL) {
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(request_buffer);
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	}
-	if (out_received != NULL) *out_received = false;
 
 	result = syscall(SYSCALL_CAP_RECV,
 			(uintptr_t)endpoint_id,

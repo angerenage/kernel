@@ -41,6 +41,6 @@ syscall_status_t cap_unpublish_if_unused(channel_id_t endpoint_id, uint64_t obje
 /* Report whether a capability owned by the caller still exists. */
 syscall_status_t cap_valid(cap_id_t cap, bool* out_valid);
 
-/* Invoke a capability with a typed request and optional response. */
+/* Invoke a capability with a typed request and optional response. The result byte count is zero on failure. */
 syscall_status_t cap_call(cap_id_t cap, const void* request, size_t request_size, void* response,
 		size_t response_capacity, size_t* result_value);
