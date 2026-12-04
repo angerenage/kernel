@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 
 #include <protocol/loader.h>
 #include <system/capability.h>
+#include <system/process.h>
 #include <runtime/program.h>
 #include <runtime/registry.h>
 
@@ -178,7 +180,10 @@ static syscall_status_t argv_wire_size(size_t argc, const char* const argv[], si
 syscall_status_t program_run(const struct program_load_result* load, size_t argc, const char* const argv[], size_t capc,
 		const struct program_capability_argument capv[], struct program_run_result* out_result) {
 	struct loader_v1_run_request* request;
-	struct loader_v1_run_response response;
+	struct loader_v1_run_response response = {
+		.process_cap = CAP_ID_INVALID,
+		.thread_cap = CAP_ID_INVALID,
+	};
 	cap_id_t* delegated;
 	char* cursor;
 	size_t argv_size;
@@ -229,10 +234,22 @@ syscall_status_t program_run(const struct program_load_result* load, size_t argc
 
 	status = cap_call(load->load_cap, request, request_size, &response, sizeof(response), &response_size);
 	if (status != SYSCALL_STATUS_OK) goto rollback;
-	free(request);
 	if (response_size != sizeof(response) || response.process_cap == CAP_ID_INVALID ||
-			response.thread_cap == CAP_ID_INVALID)
-		return SYSCALL_STATUS_FAILED;
+			response.thread_cap == CAP_ID_INVALID) {
+		if (response_size < offsetof(struct loader_v1_run_response, thread_cap) + sizeof(response.thread_cap))
+			response.thread_cap = CAP_ID_INVALID;
+		if (response_size < offsetof(struct loader_v1_run_response, process_cap) + sizeof(response.process_cap))
+			response.process_cap = CAP_ID_INVALID;
+		if (response.thread_cap != CAP_ID_INVALID) (void)cap_drop(response.thread_cap);
+		if (response.process_cap != CAP_ID_INVALID) {
+			(void)process_kill(response.process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+			(void)process_wait(response.process_cap, NULL);
+			(void)cap_drop(response.process_cap);
+		}
+		status = SYSCALL_STATUS_FAILED;
+		goto rollback;
+	}
+	free(request);
 	*out_result = (struct program_run_result){
 		.process_cap = response.process_cap,
 		.thread_cap = response.thread_cap,

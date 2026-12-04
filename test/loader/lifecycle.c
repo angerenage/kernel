@@ -1,10 +1,18 @@
 #include "../../userspace/programs/loader/lifecycle.h"
 
 #include <stdlib.h>
+#include <string.h>
+
+#include <base/startup.h>
 
 #include <system/capability.h>
+#include <system/process.h>
+#include <runtime/program.h>
+#include <runtime/registry.h>
 
 #include <criterion/criterion.h>
+
+#include "../../userspace/programs/loader/load_plan.h"
 
 static syscall_status_t conditional_status;
 static syscall_status_t terminal_status;
@@ -12,6 +20,16 @@ static size_t conditional_calls;
 static size_t terminal_calls;
 static size_t drop_calls;
 static cap_id_t dropped_cap;
+static syscall_status_t run_status;
+static size_t run_calls;
+static size_t revoke_calls;
+static cap_id_t revoked_caps[8];
+static cap_id_t dropped_caps[8];
+static size_t delegate_calls;
+static size_t call_response_size;
+static struct loader_v1_run_response call_response;
+static size_t kill_calls;
+static size_t wait_calls;
 
 syscall_status_t cap_unpublish(channel_id_t endpoint, uint64_t object_id) {
 	(void)endpoint;
@@ -28,8 +46,77 @@ syscall_status_t cap_unpublish_if_unused(channel_id_t endpoint, uint64_t object_
 }
 
 syscall_status_t cap_drop(cap_id_t cap) {
+	if (drop_calls < sizeof(dropped_caps) / sizeof(dropped_caps[0])) dropped_caps[drop_calls] = cap;
 	drop_calls++;
 	dropped_cap = cap;
+	return SYSCALL_STATUS_OK;
+}
+
+syscall_status_t cap_delegate(cap_id_t source, process_id_t target, cap_rights_t rights, cap_id_t* out) {
+	(void)source;
+	(void)target;
+	(void)rights;
+	*out = 100u + delegate_calls++;
+	return SYSCALL_STATUS_OK;
+}
+
+syscall_status_t cap_valid(cap_id_t cap, bool* out_valid) {
+	(void)cap;
+	*out_valid = true;
+	return SYSCALL_STATUS_OK;
+}
+
+syscall_status_t cap_call(cap_id_t cap, const void* request, size_t request_size, void* response,
+		size_t response_capacity, size_t* result_value) {
+	(void)cap;
+	(void)request;
+	(void)request_size;
+	cr_assert_geq(response_capacity, sizeof(call_response));
+	memcpy(response, &call_response, call_response_size);
+	if (result_value != NULL) *result_value = call_response_size;
+	return SYSCALL_STATUS_OK;
+}
+
+struct registry_call_result registry_acquire(
+		const struct registry_protocol_query* query, const char* service, struct registry_service_handle* out_handle) {
+	(void)query;
+	(void)service;
+	(void)out_handle;
+	return (struct registry_call_result){
+		.status = REGISTRY_STATUS_NOT_FOUND,
+		.transport_status = SYSCALL_STATUS_OK,
+	};
+}
+
+syscall_status_t cap_revoke(cap_id_t cap, cap_rights_t rights) {
+	(void)rights;
+	if (revoke_calls < sizeof(revoked_caps) / sizeof(revoked_caps[0])) revoked_caps[revoke_calls] = cap;
+	revoke_calls++;
+	return SYSCALL_STATUS_OK;
+}
+
+syscall_status_t process_run(
+		cap_id_t process_cap, uintptr_t entry, const void* argument, size_t argument_size, cap_id_t* out_thread_cap) {
+	(void)process_cap;
+	(void)entry;
+	(void)argument;
+	(void)argument_size;
+	run_calls++;
+	if (run_status == SYSCALL_STATUS_OK) *out_thread_cap = 91u;
+	return run_status;
+}
+
+syscall_status_t process_kill(cap_id_t cap, uintptr_t exit_code) {
+	(void)cap;
+	(void)exit_code;
+	kill_calls++;
+	return SYSCALL_STATUS_OK;
+}
+
+syscall_status_t process_wait(cap_id_t cap, uintptr_t* out_exit_code) {
+	(void)cap;
+	(void)out_exit_code;
+	wait_calls++;
 	return SYSCALL_STATUS_OK;
 }
 
@@ -40,6 +127,19 @@ static void reset_unpublish_mocks(void) {
 	terminal_calls = 0u;
 	drop_calls = 0u;
 	dropped_cap = CAP_ID_INVALID;
+	run_status = SYSCALL_STATUS_FAILED;
+	run_calls = 0u;
+	revoke_calls = 0u;
+	memset(revoked_caps, 0, sizeof(revoked_caps));
+	memset(dropped_caps, 0, sizeof(dropped_caps));
+	delegate_calls = 0u;
+	call_response_size = 0u;
+	call_response = (struct loader_v1_run_response){
+		.process_cap = CAP_ID_INVALID,
+		.thread_cap = CAP_ID_INVALID,
+	};
+	kill_calls = 0u;
+	wait_calls = 0u;
 }
 
 Test(loader_lifecycle, abandoned_load_is_discardable_only_after_conditional_unpublish) {
@@ -78,4 +178,79 @@ Test(loader_lifecycle, successful_run_releases_process_control_and_program_state
 	loader_release_program(program);
 	cr_assert_eq(drop_calls, 1u);
 	cr_assert_eq(dropped_cap, 19u);
+}
+
+Test(loader_lifecycle, page_rounding_rejects_merged_write_and_execute_permissions) {
+	const struct loader_elf_segment_layout segments[] = {
+		{.vaddr = 0x1000u, .memsz = 0x800u, .access = MEMORY_ACCESS_READ | MEMORY_ACCESS_EXEC},
+		{.vaddr = 0x1800u, .memsz = 0x800u, .access = MEMORY_ACCESS_READ | MEMORY_ACCESS_WRITE},
+	};
+	struct loader_elf_load_plan plan = {0};
+
+	cr_assert_eq(loader_elf_plan_create(segments, 2u, 0x1000u, &plan), LOADER_ELF_PLAN_BAD_LAYOUT);
+	cr_assert_null(plan.regions);
+	cr_assert_null(plan.runs);
+}
+
+Test(loader_lifecycle, process_run_failure_still_consumes_the_prepared_program) {
+	struct loader_loaded_program program = {
+		.process_cap = 19u,
+		.entry = 0x4000u,
+	};
+	const uint8_t startup = 1u;
+	cap_id_t thread_cap = CAP_ID_INVALID;
+
+	reset_unpublish_mocks();
+	cr_assert_eq(loader_run_process(&program, &startup, sizeof(startup), &thread_cap), SYSCALL_STATUS_FAILED);
+	cr_assert(program.started);
+	cr_assert_eq(run_calls, 1u);
+	cr_assert_eq(thread_cap, CAP_ID_INVALID);
+	cr_assert_eq(loader_run_process(&program, &startup, sizeof(startup), &thread_cap), SYSCALL_STATUS_BAD_ARGUMENT);
+	cr_assert_eq(run_calls, 1u);
+}
+
+Test(loader_lifecycle, unpublished_run_results_revoke_every_caller_grant) {
+	struct loader_v1_run_response response = {
+		.process_cap = 31u,
+		.thread_cap = 32u,
+	};
+
+	reset_unpublish_mocks();
+	loader_revoke_run_response(&response);
+	cr_assert_eq(revoke_calls, 2u);
+	cr_assert_eq(revoked_caps[0], 32u);
+	cr_assert_eq(revoked_caps[1], 31u);
+	cr_assert_eq(response.process_cap, CAP_ID_INVALID);
+	cr_assert_eq(response.thread_cap, CAP_ID_INVALID);
+}
+
+Test(loader_lifecycle, malformed_successful_run_cleans_returned_and_startup_grants) {
+	const struct program_load_result load = {
+		.load_cap = 9u,
+		.process_id = 10u,
+	};
+	const struct program_capability_argument capv[PROCESS_STARTUP_CAP_COUNT] = {
+		{.capability = 1u, .rights = CAP_READ},
+		{.capability = 2u, .rights = CAP_WRITE},
+		{.capability = 3u, .rights = CAP_WRITE},
+		{.capability = 4u, .rights = CAP_READ},
+	};
+	struct program_run_result result;
+
+	reset_unpublish_mocks();
+	call_response = (struct loader_v1_run_response){
+		.process_cap = 201u,
+		.thread_cap = 202u,
+	};
+	call_response_size = offsetof(struct loader_v1_run_response, thread_cap);
+	cr_assert_eq(program_run(&load, 0u, NULL, PROCESS_STARTUP_CAP_COUNT, capv, &result), SYSCALL_STATUS_FAILED);
+	cr_assert_eq(result.process_cap, CAP_ID_INVALID);
+	cr_assert_eq(result.thread_cap, CAP_ID_INVALID);
+	cr_assert_eq(delegate_calls, PROCESS_STARTUP_CAP_COUNT);
+	cr_assert_eq(revoke_calls, PROCESS_STARTUP_CAP_COUNT);
+	for (size_t i = 0u; i < PROCESS_STARTUP_CAP_COUNT; i++) cr_assert_eq(revoked_caps[i], 100u + i);
+	cr_assert_eq(kill_calls, 1u);
+	cr_assert_eq(wait_calls, 1u);
+	cr_assert_eq(drop_calls, 1u);
+	cr_assert_eq(dropped_caps[0], 201u);
 }
