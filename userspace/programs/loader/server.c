@@ -166,6 +166,7 @@ static bool handle_run(const struct cap_request* call, struct loader_loaded_prog
 	}
 
 	if (status != SYSCALL_STATUS_OK) {
+		loader_revoke_run_response(&response);
 		(void)loader_unpublish_terminal(loader_endpoint, program);
 		unlink_loaded(program);
 		loader_discard_program(program);
@@ -173,12 +174,14 @@ static bool handle_run(const struct cap_request* call, struct loader_loaded_prog
 	}
 	status = loader_unpublish_terminal(loader_endpoint, program);
 	if (status != SYSCALL_STATUS_OK) {
+		loader_revoke_run_response(&response);
 		unlink_loaded(program);
 		loader_discard_program(program);
 		return reply_request(call->call_id, NULL, 0u, status);
 	}
 
 	if (!reply_request(call->call_id, &response, sizeof(response), SYSCALL_STATUS_OK)) {
+		loader_revoke_run_response(&response);
 		unlink_loaded(program);
 		loader_discard_program(program);
 		return false;

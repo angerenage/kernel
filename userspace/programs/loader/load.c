@@ -18,6 +18,7 @@
 #include <runtime/registry.h>
 
 #include "elf64.h"
+#include "lifecycle.h"
 #include "load_plan.h"
 
 TRACE_LABEL(trace_prepare, "loader/prepare");
@@ -296,8 +297,7 @@ syscall_status_t loader_start_program(struct loader_loaded_program* program, uin
 	};
 	if (capability_size != 0u) memcpy(startup + 1, capv, capability_size);
 	if (argv_size != 0u) memcpy((uint8_t*)(startup + 1) + capability_size, argv_data, argv_size);
-	syscall_status_t status = process_run(program->process_cap, program->entry, startup, startup_size, out_thread_cap);
-	if (status == SYSCALL_STATUS_OK) program->started = true;
+	syscall_status_t status = loader_run_process(program, startup, startup_size, out_thread_cap);
 	free(startup);
 	return status;
 }
