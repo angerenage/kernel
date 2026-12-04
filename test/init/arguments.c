@@ -5,6 +5,8 @@
 
 #include <criterion/criterion.h>
 
+#include "../../userspace/programs/init/supervisor_policy.h"
+
 Test(init_arguments, validates_exact_argument_payload) {
 	static const char valid[] = "first\0second=value\0third\0";
 	static const char unterminated[] = {'f', 'i', 'r', 's', 't'};
@@ -46,4 +48,31 @@ Test(init_arguments, handles_empty_and_invalid_state) {
 	cr_assert_not(init_arguments_vector(NULL, &argv));
 	cr_assert_null(argv);
 	cr_assert_not(init_arguments_vector(&empty, NULL));
+}
+
+Test(init_supervisor, restart_backoff_is_capped_and_bounded) {
+	struct supervisor_restart_policy policy = {0};
+	const size_t expected[] = {250u, 500u, 1000u, 2000u, 4000u, 4000u, 4000u, 4000u};
+	for (size_t i = 0u; i < sizeof(expected) / sizeof(expected[0]); i++) {
+		size_t delay = 0u;
+		cr_assert(supervisor_restart_next(&policy, &delay));
+		cr_assert_eq(delay, expected[i]);
+	}
+	size_t delay = 0u;
+	cr_assert_not(supervisor_restart_next(&policy, &delay));
+}
+
+Test(init_supervisor, only_a_stable_run_resets_restart_history) {
+	struct supervisor_restart_policy policy = {0};
+	size_t delay;
+	cr_assert(supervisor_restart_next(&policy, &delay));
+	cr_assert(supervisor_restart_next(&policy, &delay));
+
+	supervisor_restart_started(&policy, 100u);
+	supervisor_restart_stopped(&policy, 100u + SUPERVISOR_STABLE_RUNTIME_NS - 1u);
+	cr_assert_eq(policy.restart_count, 2u);
+
+	supervisor_restart_started(&policy, 100u);
+	supervisor_restart_stopped(&policy, 100u + SUPERVISOR_STABLE_RUNTIME_NS);
+	cr_assert_eq(policy.restart_count, 0u);
 }
