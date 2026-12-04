@@ -1,6 +1,5 @@
 #include "supervisor.h"
 
-#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +29,7 @@
 #include "device_manager.h"
 #include "launcher.h"
 #include "root_pivot.h"
+#include "supervisor_policy.h"
 
 #define BOOTFS_SERVICE_NAME "boot"
 #define VFS_PROTOCOL_VERSION_MAJOR 1u
@@ -45,8 +45,6 @@
 #define TEXT_INPUT_AZERTY_PATH "/etc/keyboard_azerty.xml"
 #define SYSTEM_CONFIGURATION_PATH "/boot/system.yaml"
 #define DRIVER_CATALOG_PATH "/etc/drivers.yaml"
-#define SUPERVISOR_RESTART_BASE_MS 250u
-#define SUPERVISOR_RESTART_MAX_MS 4000u
 #define SUPERVISOR_CONTROL_OBJECT_ID 1u
 #define INIT_ERROR_PREFIX "\x1b[31minit:\x1b[0m "
 
@@ -79,13 +77,15 @@ struct supervised_process {
 	const char* description;
 	enum supervised_process_state state;
 	uint64_t generation;
-	unsigned int restart_count;
+	struct supervisor_restart_policy restart;
 	cap_id_t process_cap;
 };
 
 enum supervisor_event_op {
 	SUPERVISOR_EVENT_PROCESS_EXIT = 0u,
 	SUPERVISOR_EVENT_RETRY,
+	SUPERVISOR_EVENT_MONITOR_RETRY,
+	SUPERVISOR_EVENT_WORKER_FAILED,
 	SUPERVISOR_EVENT_REGISTRY_CHANGE,
 };
 
@@ -109,6 +109,7 @@ struct process_retry_argument {
 	enum supervised_process_id process;
 	uint64_t generation;
 	size_t delay_ms;
+	enum supervisor_event_op op;
 };
 
 struct registry_monitor_argument {
@@ -131,13 +132,20 @@ static void monitor_process(void* opaque) {
 
 static void retry_process(void* opaque) {
 	const struct process_retry_argument* argument = opaque;
-	const struct supervisor_event event = {
-		.op = SUPERVISOR_EVENT_RETRY,
+	struct supervisor_event event = {
+		.op = argument->op,
 		.process = argument->process,
 		.generation = argument->generation,
 	};
+	syscall_status_t status;
 
-	(void)sleep_ms(argument->delay_ms);
+	do {
+		status = sleep_ms(argument->delay_ms);
+	} while (status == SYSCALL_STATUS_INTERRUPTED);
+	if (status != SYSCALL_STATUS_OK) {
+		event.op = SUPERVISOR_EVENT_WORKER_FAILED;
+		event.wait_status = status;
+	}
 	thread_exit(cap_call(argument->control_cap, &event, sizeof(event), NULL, 0u, NULL) == SYSCALL_STATUS_OK ? 0u : 1u);
 }
 
@@ -161,48 +169,72 @@ static void process_begin_launch(struct supervised_process* process) {
 	process->generation++;
 	if (process->generation == 0u) process->generation = 1u;
 	process->state = SUPERVISED_PROCESS_STARTING;
+	process->restart.started_ns = 0u;
 	process->process_cap = CAP_ID_INVALID;
+}
+
+static bool process_spawn_monitor(
+		struct supervised_process* process, enum supervised_process_id id, cap_id_t self_cap, cap_id_t control_cap) {
+	const struct process_monitor_argument argument = {
+		.process_cap = process->process_cap,
+		.control_cap = control_cap,
+		.process = id,
+		.generation = process->generation,
+	};
+
+	return process->process_cap != CAP_ID_INVALID &&
+	       spawn_worker(self_cap, (uintptr_t)monitor_process, &argument, sizeof(argument));
 }
 
 static bool process_started(struct supervised_process* process, enum supervised_process_id id, cap_id_t self_cap,
 		cap_id_t control_cap, cap_id_t process_cap) {
-	const struct process_monitor_argument argument = {
-		.process_cap = process_cap,
-		.control_cap = control_cap,
-		.process = id,
-		.generation = process->generation,
-	};
-
-	if (process_cap == CAP_ID_INVALID ||
-			!spawn_worker(self_cap, (uintptr_t)monitor_process, &argument, sizeof(argument))) {
+	process->process_cap = process_cap;
+	if (!process_spawn_monitor(process, id, self_cap, control_cap)) {
 		if (process_cap != CAP_ID_INVALID) {
 			(void)process_kill(process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
 			(void)process_wait(process_cap, NULL);
 		}
+		process->process_cap = CAP_ID_INVALID;
 		return false;
 	}
-	process->process_cap = process_cap;
 	process->state = SUPERVISED_PROCESS_RUNNING;
+	uint64_t now = 0u;
+	(void)monotonic_time_ns(&now);
+	supervisor_restart_started(&process->restart, now);
 	return true;
 }
 
-static bool process_schedule_restart(
-		struct supervised_process* process, enum supervised_process_id id, cap_id_t self_cap, cap_id_t control_cap) {
-	size_t delay = SUPERVISOR_RESTART_BASE_MS;
-
-	for (unsigned int retry = 0u; retry < process->restart_count && delay < SUPERVISOR_RESTART_MAX_MS; retry++)
-		delay *= 2u;
-	if (delay > SUPERVISOR_RESTART_MAX_MS) delay = SUPERVISOR_RESTART_MAX_MS;
-	if (process->restart_count != UINT_MAX) process->restart_count++;
-	process->state = SUPERVISED_PROCESS_BACKOFF;
+static bool process_schedule_event(struct supervised_process* process, enum supervised_process_id id, cap_id_t self_cap,
+		cap_id_t control_cap, enum supervisor_event_op op, size_t delay_ms) {
 	const struct process_retry_argument argument = {
 		.control_cap = control_cap,
 		.process = id,
 		.generation = process->generation,
-		.delay_ms = delay,
+		.delay_ms = delay_ms,
+		.op = op,
 	};
-	printf(INIT_ERROR_PREFIX "restarting %s in %llu ms\n", process->description, (unsigned long long)delay);
+
 	return spawn_worker(self_cap, (uintptr_t)retry_process, &argument, sizeof(argument));
+}
+
+static void process_record_runtime(struct supervised_process* process) {
+	uint64_t now = 0u;
+	(void)monotonic_time_ns(&now);
+	supervisor_restart_stopped(&process->restart, now);
+}
+
+static bool process_schedule_restart(
+		struct supervised_process* process, enum supervised_process_id id, cap_id_t self_cap, cap_id_t control_cap) {
+	size_t delay;
+	if (!supervisor_restart_next(&process->restart, &delay)) {
+		printf(INIT_ERROR_PREFIX "%s exceeded %u consecutive restart attempts\n",
+				process->description,
+				SUPERVISOR_RESTART_LIMIT);
+		return false;
+	}
+	process->state = SUPERVISED_PROCESS_BACKOFF;
+	printf(INIT_ERROR_PREFIX "restarting %s in %llu ms\n", process->description, (unsigned long long)delay);
+	return process_schedule_event(process, id, self_cap, control_cap, SUPERVISOR_EVENT_RETRY, delay);
 }
 
 static bool process_finish_launch(struct supervised_process* process, enum supervised_process_id id, cap_id_t self_cap,
@@ -1107,14 +1139,45 @@ int supervisor_run(struct init_state* init, cap_id_t registry_process_cap) {
 				if (channel_reply(call.call_id, NULL, 0u, SYSCALL_STATUS_OK) != SYSCALL_STATUS_OK) return 1;
 				continue;
 			}
+			if (event.op == SUPERVISOR_EVENT_WORKER_FAILED) {
+				printf(INIT_ERROR_PREFIX "%s retry worker failed: %u\n",
+						process->description,
+						(unsigned)event.wait_status);
+				(void)channel_reply(call.call_id, NULL, 0u, SYSCALL_STATUS_OK);
+				return 1;
+			}
+			if (event.op == SUPERVISOR_EVENT_MONITOR_RETRY) {
+				bool success = process->state == SUPERVISED_PROCESS_RUNNING &&
+				               process_spawn_monitor(process, event.process, self.self_cap, supervisor_control);
+				if (channel_reply(call.call_id, NULL, 0u, success ? SYSCALL_STATUS_OK : SYSCALL_STATUS_FAILED) !=
+						SYSCALL_STATUS_OK)
+					return 1;
+				if (!success) return 1;
+				continue;
+			}
 			if (event.op != SUPERVISOR_EVENT_PROCESS_EXIT || process->state != SUPERVISED_PROCESS_RUNNING) {
 				if (channel_reply(call.call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT) != SYSCALL_STATUS_OK) return 1;
+				continue;
+			}
+			if (event.wait_status != SYSCALL_STATUS_OK) {
+				printf(INIT_ERROR_PREFIX "%s monitor wait failed: %u\n",
+						process->description,
+						(unsigned)event.wait_status);
+				if (channel_reply(call.call_id, NULL, 0u, SYSCALL_STATUS_OK) != SYSCALL_STATUS_OK) return 1;
+				if (!process_schedule_event(process,
+							event.process,
+							self.self_cap,
+							supervisor_control,
+							SUPERVISOR_EVENT_MONITOR_RETRY,
+							SUPERVISOR_RESTART_BASE_MS))
+					return 1;
 				continue;
 			}
 			printf(INIT_ERROR_PREFIX "%s exited: wait=%u code=%llu\n",
 					process->description,
 					(unsigned)event.wait_status,
 					(unsigned long long)event.exit_code);
+			process_record_runtime(process);
 			process->process_cap = CAP_ID_INVALID;
 			switch (event.process) {
 			case SUPERVISED_REGISTRY:
