@@ -112,6 +112,8 @@ enum loader_elf_plan_result loader_elf_plan_create(const struct loader_elf_segme
 			covered_before = false;
 			continue;
 		}
+		if ((access & (MEMORY_ACCESS_WRITE | MEMORY_ACCESS_EXEC)) == (MEMORY_ACCESS_WRITE | MEMORY_ACCESS_EXEC))
+			goto bad_plan;
 		if (!covered_before) {
 			struct loader_elf_load_region* region = &out_plan->regions[out_plan->region_count++];
 			region->virtual_base = start;
