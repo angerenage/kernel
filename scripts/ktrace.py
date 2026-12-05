@@ -127,6 +127,8 @@ CAP_CALL_OPERATION_NAMES = (
     "process_detach",
     "process_kill",
     "process_spawn_thread",
+    "process_validate_capability",
+    "process_set_guardian",
     "mapping_info",
     "mapping_protect",
     "mapping_unmap",
