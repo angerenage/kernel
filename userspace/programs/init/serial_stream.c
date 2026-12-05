@@ -20,6 +20,13 @@ static cap_id_t serial_stream_activity = CAP_ID_INVALID;
 static cap_id_t serial_stream_serial = CAP_ID_INVALID;
 static uint8_t serial_stream_request[CAP_MAX_REQUEST_SIZE];
 
+static void serial_stream_drop_self_info(struct self_info* self) {
+	if (self == NULL) return;
+	if (self->self_cap != CAP_ID_INVALID) (void)cap_drop(self->self_cap);
+	if (self->address_space_cap != CAP_ID_INVALID) (void)cap_drop(self->address_space_cap);
+	if (self->main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self->main_thread_cap);
+}
+
 static bool serial_stream_reply(
 		const struct cap_request* call, const void* response, size_t response_size, syscall_status_t status) {
 	return channel_reply(call->call_id, response, response_size, status) == SYSCALL_STATUS_OK;
@@ -84,7 +91,11 @@ static void serial_stream_server(void* unused) {
 }
 
 syscall_status_t serial_stream_create(cap_id_t serial_cap, cap_id_t* out_stream_cap) {
-	struct self_info self;
+	struct self_info self = {
+		.self_cap = CAP_ID_INVALID,
+		.address_space_cap = CAP_ID_INVALID,
+		.main_thread_cap = CAP_ID_INVALID,
+	};
 	cap_id_t stream_cap = CAP_ID_INVALID;
 	cap_id_t thread_cap = CAP_ID_INVALID;
 	syscall_status_t status;
@@ -95,13 +106,14 @@ syscall_status_t serial_stream_create(cap_id_t serial_cap, cap_id_t* out_stream_
 	status = process_self_info(&self);
 	if (status != SYSCALL_STATUS_OK) return status;
 	status = channel_create(&serial_stream_endpoint, &serial_stream_activity);
-	if (status != SYSCALL_STATUS_OK) return status;
-	serial_stream_serial = serial_cap;
-	status = cap_publish(serial_stream_endpoint,
-			SERIAL_STREAM_OBJECT_ID,
-			self.pid,
-			CAP_CALL | CAP_WRITE | CAP_REVOKE | CAP_DELEGATE,
-			&stream_cap);
+	if (status == SYSCALL_STATUS_OK) {
+		serial_stream_serial = serial_cap;
+		status = cap_publish(serial_stream_endpoint,
+				SERIAL_STREAM_OBJECT_ID,
+				self.pid,
+				CAP_CALL | CAP_WRITE | CAP_REVOKE | CAP_DELEGATE,
+				&stream_cap);
+	}
 	if (status == SYSCALL_STATUS_OK) {
 		status = process_spawn_thread(self.self_cap,
 				(uintptr_t)serial_stream_server,
@@ -116,12 +128,13 @@ syscall_status_t serial_stream_create(cap_id_t serial_cap, cap_id_t* out_stream_
 		syscall_status_t drop_status = cap_drop(thread_cap);
 		if (status == SYSCALL_STATUS_OK && drop_status != SYSCALL_STATUS_OK) status = drop_status;
 	}
+	serial_stream_drop_self_info(&self);
 	if (status == SYSCALL_STATUS_OK) {
 		*out_stream_cap = stream_cap;
 		return SYSCALL_STATUS_OK;
 	}
 	if (stream_cap != CAP_ID_INVALID) (void)cap_drop(stream_cap);
-	(void)channel_destroy(serial_stream_endpoint);
+	if (serial_stream_endpoint != CHANNEL_ID_INVALID) (void)channel_destroy(serial_stream_endpoint);
 	serial_stream_endpoint = CHANNEL_ID_INVALID;
 	serial_stream_activity = CAP_ID_INVALID;
 	serial_stream_serial = CAP_ID_INVALID;
