@@ -20,6 +20,9 @@ syscall_status_t loader_run_process(
 /* Revoke caller grants prepared for a RUN result that cannot be published. */
 void loader_revoke_run_response(struct loader_v1_run_response* response);
 
+/* Validate that a grant is live, process-targeted, and carries exact rights. */
+syscall_status_t loader_validate_capability_grant(cap_id_t process_cap, cap_id_t capability, cap_rights_t rights);
+
 /* Validate that every startup grant is live, child-targeted, and carries its declared exact rights. */
 syscall_status_t loader_validate_startup_capabilities(
 		cap_id_t process_cap, const struct loader_v1_capability_argument* capabilities, size_t capability_count);

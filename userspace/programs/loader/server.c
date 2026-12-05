@@ -88,10 +88,8 @@ static bool handle_load(const struct cap_request* call, const void* data) {
 			(expected_size = sizeof(request) + (uint64_t)request.name_size) != call->request_size ||
 			call->response_capacity < sizeof(response))
 		return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
-	bool file_cap_valid = false;
-	status = process_validate_capability(loader_self_cap, request.file_cap, LOADER_V1_FILE_CAP_RIGHTS, &file_cap_valid);
+	status = loader_validate_capability_grant(loader_self_cap, request.file_cap, LOADER_V1_FILE_CAP_RIGHTS);
 	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);
-	if (!file_cap_valid) return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 
 	status = loader_prepare_program(request.file_cap, (const char*)data + sizeof(request), request.name_size, &program);
 	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);

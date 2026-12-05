@@ -340,8 +340,9 @@ Test(loader_lifecycle, startup_capabilities_require_exact_child_grants) {
 	};
 
 	reset_unpublish_mocks();
+	cr_assert_eq(loader_validate_capability_grant(19u, 70u, LOADER_V1_FILE_CAP_RIGHTS), SYSCALL_STATUS_OK);
 	cr_assert_eq(loader_validate_startup_capabilities(19u, capabilities, 2u), SYSCALL_STATUS_OK);
-	cr_assert_eq(capability_validation_calls, 1u);
+	cr_assert_eq(capability_validation_calls, 2u);
 
 	capability_validation_result = false;
 	cr_assert_eq(loader_validate_startup_capabilities(19u, capabilities, 2u), SYSCALL_STATUS_BAD_ARGUMENT);

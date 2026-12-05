@@ -43,20 +43,26 @@ void loader_revoke_run_response(struct loader_v1_run_response* response) {
 	}
 }
 
+syscall_status_t loader_validate_capability_grant(cap_id_t process_cap, cap_id_t capability, cap_rights_t rights) {
+	if (process_cap == CAP_ID_INVALID || capability == CAP_ID_INVALID || rights == 0u)
+		return SYSCALL_STATUS_BAD_ARGUMENT;
+	bool valid;
+	syscall_status_t status = process_validate_capability(process_cap, capability, rights, &valid);
+	if (status != SYSCALL_STATUS_OK) return status;
+	return valid ? SYSCALL_STATUS_OK : SYSCALL_STATUS_BAD_ARGUMENT;
+}
+
 syscall_status_t loader_validate_startup_capabilities(
 		cap_id_t process_cap, const struct loader_v1_capability_argument* capabilities, size_t capability_count) {
 	if (process_cap == CAP_ID_INVALID || capabilities == NULL) return SYSCALL_STATUS_BAD_ARGUMENT;
 	for (size_t i = 0u; i < capability_count; i++) {
-		bool valid;
 		if (capabilities[i].capability == CAP_ID_INVALID) {
 			if (capabilities[i].rights != 0u) return SYSCALL_STATUS_BAD_ARGUMENT;
 			continue;
 		}
-		if (capabilities[i].rights == 0u) return SYSCALL_STATUS_BAD_ARGUMENT;
 		syscall_status_t status =
-				process_validate_capability(process_cap, capabilities[i].capability, capabilities[i].rights, &valid);
+				loader_validate_capability_grant(process_cap, capabilities[i].capability, capabilities[i].rights);
 		if (status != SYSCALL_STATUS_OK) return status;
-		if (!valid) return SYSCALL_STATUS_BAD_ARGUMENT;
 	}
 	return SYSCALL_STATUS_OK;
 }
