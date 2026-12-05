@@ -25,6 +25,15 @@ static struct cached_loader loader_cache = {
 	.owner = PROCESS_PID_INVALID,
 	.capability = CAP_ID_INVALID,
 };
+static bool loader_cache_locked;
+
+static void loader_cache_lock(void) {
+	while (__atomic_test_and_set(&loader_cache_locked, __ATOMIC_ACQUIRE)) __asm__ volatile("" ::: "memory");
+}
+
+static void loader_cache_unlock(void) {
+	__atomic_clear(&loader_cache_locked, __ATOMIC_RELEASE);
+}
 
 static syscall_status_t registry_result_status(struct registry_call_result result) {
 	if (result.transport_status != SYSCALL_STATUS_OK) return result.transport_status;
@@ -128,20 +137,12 @@ static syscall_status_t loader_load(cap_id_t loader_cap, cap_id_t file_cap, cons
 	return SYSCALL_STATUS_OK;
 }
 
-syscall_status_t program_load(const char* service, cap_id_t file_cap, const char* name, size_t name_size,
+static syscall_status_t program_load_locked(const char* service, cap_id_t file_cap, const char* name, size_t name_size,
 		struct program_load_result* out_result) {
 	struct cached_loader loader;
 	cap_id_t delegated_file = CAP_ID_INVALID;
 	syscall_status_t cleanup_status;
 	syscall_status_t status;
-
-	if (service == NULL || file_cap == CAP_ID_INVALID || name == NULL || name_size == 0u || out_result == NULL ||
-			memchr(name, '\0', name_size) != NULL)
-		return SYSCALL_STATUS_BAD_ARGUMENT;
-	*out_result = (struct program_load_result){
-		.load_cap = CAP_ID_INVALID,
-		.process_id = PROCESS_PID_INVALID,
-	};
 
 	status = resolve_loader(service, &loader);
 	if (status != SYSCALL_STATUS_OK) return status;
@@ -159,6 +160,23 @@ syscall_status_t program_load(const char* service, cap_id_t file_cap, const char
 		}
 		return cleanup_status;
 	}
+	return status;
+}
+
+syscall_status_t program_load(const char* service, cap_id_t file_cap, const char* name, size_t name_size,
+		struct program_load_result* out_result) {
+	syscall_status_t status;
+
+	if (service == NULL || file_cap == CAP_ID_INVALID || name == NULL || name_size == 0u || out_result == NULL ||
+			memchr(name, '\0', name_size) != NULL)
+		return SYSCALL_STATUS_BAD_ARGUMENT;
+	*out_result = (struct program_load_result){
+		.load_cap = CAP_ID_INVALID,
+		.process_id = PROCESS_PID_INVALID,
+	};
+	loader_cache_lock();
+	status = program_load_locked(service, file_cap, name, name_size, out_result);
+	loader_cache_unlock();
 	return status;
 }
 

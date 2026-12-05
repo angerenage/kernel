@@ -1,5 +1,7 @@
 #include "../../userspace/programs/loader/lifecycle.h"
 
+#include <pthread.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -30,6 +32,10 @@ static size_t call_response_size;
 static struct loader_v1_run_response call_response;
 static size_t kill_calls;
 static size_t wait_calls;
+static size_t registry_workers_started;
+static size_t loader_calls_active;
+static size_t loader_calls_max_active;
+static bool registry_concurrency_test;
 
 syscall_status_t cap_unpublish(channel_id_t endpoint, uint64_t object_id) {
 	(void)endpoint;
@@ -71,6 +77,25 @@ syscall_status_t cap_call(cap_id_t cap, const void* request, size_t request_size
 	(void)cap;
 	(void)request;
 	(void)request_size;
+	if (registry_concurrency_test) {
+		const struct loader_v1_load_response load_response = {
+			.load_cap = 60u,
+			.process_id = 61u,
+		};
+		while (__atomic_load_n(&registry_workers_started, __ATOMIC_ACQUIRE) != 2u) sched_yield();
+		size_t active = __atomic_add_fetch(&loader_calls_active, 1u, __ATOMIC_ACQ_REL);
+		size_t maximum = __atomic_load_n(&loader_calls_max_active, __ATOMIC_ACQUIRE);
+		while (active > maximum &&
+				!__atomic_compare_exchange_n(
+						&loader_calls_max_active, &maximum, active, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+		}
+		for (size_t i = 0u; i < 1000u; i++) sched_yield();
+		(void)__atomic_sub_fetch(&loader_calls_active, 1u, __ATOMIC_ACQ_REL);
+		cr_assert_geq(response_capacity, sizeof(load_response));
+		memcpy(response, &load_response, sizeof(load_response));
+		if (result_value != NULL) *result_value = sizeof(load_response);
+		return SYSCALL_STATUS_OK;
+	}
 	cr_assert_geq(response_capacity, sizeof(call_response));
 	memcpy(response, &call_response, call_response_size);
 	if (result_value != NULL) *result_value = call_response_size;
@@ -80,6 +105,17 @@ syscall_status_t cap_call(cap_id_t cap, const void* request, size_t request_size
 struct registry_call_result registry_acquire(
 		const struct registry_protocol_query* query, const char* service, struct registry_service_handle* out_handle) {
 	(void)query;
+	if (registry_concurrency_test) {
+		*out_handle = (struct registry_service_handle){
+			.owner = 50u,
+			.capability = 51u,
+		};
+		(void)strlcpy(out_handle->info.selector.service, service, sizeof(out_handle->info.selector.service));
+		return (struct registry_call_result){
+			.status = REGISTRY_STATUS_OK,
+			.transport_status = SYSCALL_STATUS_OK,
+		};
+	}
 	(void)service;
 	(void)out_handle;
 	return (struct registry_call_result){
@@ -140,6 +176,18 @@ static void reset_unpublish_mocks(void) {
 	};
 	kill_calls = 0u;
 	wait_calls = 0u;
+	registry_workers_started = 0u;
+	loader_calls_active = 0u;
+	loader_calls_max_active = 0u;
+	registry_concurrency_test = false;
+}
+
+static void* concurrent_program_load(void* argument) {
+	struct program_load_result result;
+	(void)argument;
+	(void)__atomic_add_fetch(&registry_workers_started, 1u, __ATOMIC_ACQ_REL);
+	cr_assert_eq(program_load("concurrent", 1u, "program", sizeof("program") - 1u, &result), SYSCALL_STATUS_OK);
+	return NULL;
 }
 
 Test(loader_lifecycle, abandoned_load_is_discardable_only_after_conditional_unpublish) {
@@ -253,4 +301,18 @@ Test(loader_lifecycle, malformed_successful_run_cleans_returned_and_startup_gran
 	cr_assert_eq(wait_calls, 1u);
 	cr_assert_eq(drop_calls, 1u);
 	cr_assert_eq(dropped_caps[0], 201u);
+}
+
+Test(loader_lifecycle, concurrent_loads_serialize_cache_resolution_and_use) {
+	pthread_t first;
+	pthread_t second;
+
+	reset_unpublish_mocks();
+	registry_concurrency_test = true;
+	cr_assert_eq(pthread_create(&first, NULL, concurrent_program_load, NULL), 0);
+	cr_assert_eq(pthread_create(&second, NULL, concurrent_program_load, NULL), 0);
+	cr_assert_eq(pthread_join(first, NULL), 0);
+	cr_assert_eq(pthread_join(second, NULL), 0);
+	cr_assert_eq(loader_calls_max_active, 1u);
+	registry_concurrency_test = false;
 }
