@@ -337,6 +337,7 @@ enum process_result process_create(struct process** out_process, const char* nam
 	process->state = PROCESS_STATE_NEW;
 	process->cap_object_id = CAP_OBJECT_ID_INVALID;
 	process->address_space_cap_object_id = CAP_OBJECT_ID_INVALID;
+	process->guardian_cap_object_id = CAP_OBJECT_ID_INVALID;
 	process->reference_count = 1u;
 	spinlock_init_class(&process->lock, "process", SPINLOCK_ORDER_PROCESS, SPINLOCK_FLAG_IRQSAVE);
 	thread_wait_queue_init(&process->join_wait_queue);
@@ -540,6 +541,7 @@ enum process_detach_result process_detach(struct process* process) {
 }
 
 static void process_finalize(struct process* process) {
+	(void)process_destroy_guardian_cap_object(process);
 	(void)process_destroy_address_space_cap_object(process);
 	(void)process_destroy_cap_object(process);
 	address_space_destroy_process(&process->address_space);
@@ -748,6 +750,36 @@ bool process_destroy_cap_object(struct process* process) {
 
 	destroyed = cap_object_destroy_with_id(id);
 	return destroyed;
+}
+
+cap_object_id_t process_guardian_cap_object_id(const struct process* process) {
+	return process == NULL ? CAP_OBJECT_ID_INVALID : process->guardian_cap_object_id;
+}
+
+bool process_set_guardian_cap_object_id(struct process* process, cap_object_id_t id) {
+	struct irq_state state;
+	bool installed = false;
+
+	if (process == NULL || id == CAP_OBJECT_ID_INVALID) return false;
+	state = spinlock_lock_irqsave(&process->lock);
+	if (process->guardian_cap_object_id == CAP_OBJECT_ID_INVALID) {
+		process->guardian_cap_object_id = id;
+		installed = true;
+	}
+	spinlock_unlock_irqrestore(&process->lock, state);
+	return installed;
+}
+
+bool process_destroy_guardian_cap_object(struct process* process) {
+	struct irq_state state;
+	cap_object_id_t id;
+
+	if (process == NULL) return false;
+	state = spinlock_lock_irqsave(&process->lock);
+	id = process->guardian_cap_object_id;
+	process->guardian_cap_object_id = CAP_OBJECT_ID_INVALID;
+	spinlock_unlock_irqrestore(&process->lock, state);
+	return id != CAP_OBJECT_ID_INVALID && cap_object_destroy_with_id(id);
 }
 
 cap_object_id_t process_address_space_cap_object_id(const struct process* process) {

@@ -144,6 +144,8 @@ struct process {
 	cap_object_id_t cap_object_id;
 	/* Lazily-created cap_object id for this process' address space. */
 	cap_object_id_t address_space_cap_object_id;
+	/* Kernel guardian object whose hidden grant is targeted at the supervising process. */
+	cap_object_id_t guardian_cap_object_id;
 	/* Table ownership and temporary users hold references; final teardown occurs when the last one is released. */
 	uint64_t reference_count;
 };
@@ -255,6 +257,15 @@ void process_set_cap_object_id(struct process* process, cap_object_id_t id);
 /* Destroy the lazily-created cap_object for this process if one is cached and reset the slot. Returns true when
  * destroyed. */
 bool process_destroy_cap_object(struct process* process);
+
+/* Return the guardian object's ID or CAP_OBJECT_ID_INVALID when the process has no guardian. */
+cap_object_id_t process_guardian_cap_object_id(const struct process* process);
+
+/* Install the guardian object ID only when the slot is empty. */
+bool process_set_guardian_cap_object_id(struct process* process, cap_object_id_t id);
+
+/* Destroy and clear the guardian object, revoking its hidden grant. */
+bool process_destroy_guardian_cap_object(struct process* process);
 
 /* Return the lazily-allocated cap_object id for the process address space. */
 cap_object_id_t process_address_space_cap_object_id(const struct process* process);

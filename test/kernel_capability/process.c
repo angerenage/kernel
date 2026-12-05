@@ -106,3 +106,27 @@ Test(kernel_capability_process, validates_exact_capability_target_and_rights) {
 	cap_object_release(object);
 	kernel_capability_test_end(&ctx);
 }
+
+Test(kernel_capability_process, guardian_loss_terminates_running_process) {
+	struct kernel_capability_test_context ctx;
+	struct process* child;
+	cap_id_t process_cap;
+	const struct process_set_guardian_request request = {.header = {.op = PROCESS_OP_SET_GUARDIAN}};
+	syscall_result_t result;
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/process-guardian");
+	child = syscall_test_spawn_process("guarded");
+	process_cap = kernel_process_grant(child, process_pid(ctx.process), CAP_CALL | CAP_MANAGE);
+	cr_assert_neq(process_cap, CAP_ID_INVALID);
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), NULL, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_neq(process_guardian_cap_object_id(child), CAP_OBJECT_ID_INVALID);
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), NULL, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+
+	cap_drop_for_process(process_pid(ctx.process));
+	cr_assert_eq(process_get_state(child), PROCESS_STATE_EXITING);
+	thread_mark_zombie(&process_main_thread(child)->thread);
+	cr_assert(process_destroy(child));
+	kernel_capability_test_end(&ctx);
+}

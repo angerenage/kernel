@@ -114,6 +114,14 @@ syscall_status_t process_validate_capability(cap_id_t cap, cap_id_t capability, 
 	return SYSCALL_STATUS_OK;
 }
 
+syscall_status_t process_set_guardian(cap_id_t cap) {
+	const struct process_set_guardian_request request = {.header = {.op = PROCESS_OP_SET_GUARDIAN}};
+	if (cap == CAP_ID_INVALID) return SYSCALL_STATUS_BAD_ARGUMENT;
+	syscall_result_t result = cap_call_syscall(cap, &request, sizeof(request), NULL, 0u);
+	RUNTIME_DIAGNOSTIC_OPERATION_RESULT(PROCESS_OP_SET_GUARDIAN, result);
+	return result.status;
+}
+
 syscall_status_t process_run(
 		cap_id_t cap, uintptr_t entry, const void* arg_data, size_t arg_size, cap_id_t* out_thread_cap) {
 	struct process_run_request request;

@@ -269,6 +269,46 @@ static syscall_result_t process_kill_handler(const struct cap_request* req, stru
 	return syscall_result_ok(0u);
 }
 
+static syscall_result_t process_guardian_cap_handler(const struct cap_request* req) {
+	(void)req;
+	return syscall_result_error(SYSCALL_STATUS_DENIED, 0u);
+}
+
+static void process_guardian_event(struct cap_object* object, enum cap_object_event event) {
+	struct process* process;
+
+	if (object == NULL || event != CAP_OBJECT_EVENT_ZERO_GRANTS) return;
+	process = process_acquire((process_id_t)object->object_id);
+	if (process == NULL) return;
+	if (process_get_state(process) == PROCESS_STATE_NEW) (void)process_destroy(process);
+	else (void)process_terminate(process, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+	process_release(process);
+}
+
+static syscall_result_t process_set_guardian_handler(const struct cap_request* req, struct process* target) {
+	cap_object_id_t object_id;
+	cap_id_t guardian_cap;
+	bool created = false;
+
+	if (req->request == NULL || req->request_size < sizeof(struct process_set_guardian_request))
+		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
+	if (process_guardian_cap_object_id(target) != CAP_OBJECT_ID_INVALID)
+		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
+	object_id = cap_object_create_kernel_lifecycle(
+			(uint64_t)process_pid(target), process_guardian_cap_handler, NULL, NULL, process_guardian_event, &created);
+	if (object_id == CAP_OBJECT_ID_INVALID || !created) return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+	if (!process_set_guardian_cap_object_id(target, object_id)) {
+		(void)cap_object_destroy_with_id(object_id);
+		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+	}
+	guardian_cap = cap_create(object_id, req->caller, 0u, NULL);
+	if (guardian_cap == CAP_ID_INVALID) {
+		(void)process_destroy_guardian_cap_object(target);
+		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+	}
+	return syscall_result_ok(0u);
+}
+
 static syscall_result_t process_handler(const struct cap_request* req) {
 	struct process* process;
 	enum process_op op;
@@ -298,6 +338,7 @@ static syscall_result_t process_handler(const struct cap_request* req) {
 		required_rights = CAP_WAIT;
 		break;
 	case PROCESS_OP_DETACH:
+	case PROCESS_OP_SET_GUARDIAN:
 		required_rights = CAP_MANAGE;
 		break;
 	case PROCESS_OP_KILL:
@@ -330,6 +371,9 @@ static syscall_result_t process_handler(const struct cap_request* req) {
 		break;
 	case PROCESS_OP_DETACH:
 		result = process_detach_handler(req, process);
+		break;
+	case PROCESS_OP_SET_GUARDIAN:
+		result = process_set_guardian_handler(req, process);
 		break;
 	case PROCESS_OP_KILL:
 		result = process_kill_handler(req, process);

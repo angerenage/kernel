@@ -116,6 +116,7 @@ enum process_op {
 	PROCESS_OP_KILL = 4,
 	PROCESS_OP_SPAWN_THREAD = 5,
 	PROCESS_OP_VALIDATE_CAPABILITY = 6,
+	PROCESS_OP_SET_GUARDIAN = 7,
 };
 
 /* Common header for all process capability requests. */
@@ -147,6 +148,11 @@ struct process_wait_request {
 
 /* Request to detach a process. */
 struct process_detach_request {
+	struct process_request_header header;
+};
+
+/* Request termination of this process when the calling guardian is destroyed. */
+struct process_set_guardian_request {
 	struct process_request_header header;
 };
 

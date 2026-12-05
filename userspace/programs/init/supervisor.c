@@ -189,7 +189,8 @@ static bool process_spawn_monitor(
 static bool process_started(struct supervised_process* process, enum supervised_process_id id, cap_id_t self_cap,
 		cap_id_t control_cap, cap_id_t process_cap) {
 	process->process_cap = process_cap;
-	if (!process_spawn_monitor(process, id, self_cap, control_cap)) {
+	if (process_set_guardian(process_cap) != SYSCALL_STATUS_OK ||
+			!process_spawn_monitor(process, id, self_cap, control_cap)) {
 		if (process_cap != CAP_ID_INVALID) {
 			(void)process_kill(process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
 			(void)process_wait(process_cap, NULL);

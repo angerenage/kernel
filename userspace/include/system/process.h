@@ -19,6 +19,9 @@ syscall_status_t process_get_info(cap_id_t cap, struct process_info_response* ou
 /* Report whether capability is live, targets cap's process, and has exactly rights. */
 syscall_status_t process_validate_capability(cap_id_t cap, cap_id_t capability, cap_rights_t rights, bool* out_valid);
 
+/* Make the caller the process guardian, causing process termination if the caller is destroyed. */
+syscall_status_t process_set_guardian(cap_id_t cap);
+
 /* Copy an argument onto the new main thread's stack and start it. */
 syscall_status_t process_run(
 		cap_id_t cap, uintptr_t entry, const void* arg_data, size_t arg_size, cap_id_t* out_thread_cap);
