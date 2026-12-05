@@ -23,7 +23,7 @@
 #define VFS_SERVICE_OBJECT_ID 1u
 #define VFS_PROTOCOL_VERSION_MAJOR 1u
 #define VFS_PROTOCOL_VERSION_MINOR 0u
-#define VFS_SERVICE_CLIENT_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_READ | CAP_WRITE | CAP_MANAGE))
+#define VFS_SERVICE_CLIENT_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_READ | CAP_WRITE | CAP_MANAGE | CAP_DELEGATE))
 
 TRACE_LABEL(trace_directory_enumerate, "vfs/directory/enumerate");
 
@@ -265,11 +265,13 @@ static void patch_enumeration(
 }
 
 static bool reply_open_directory(const struct cap_request* call, const char* path, size_t path_size, cap_id_t raw_cap,
-		uint64_t mount_id, bool read_only, cap_rights_t rights, struct filesystem_node_info info) {
+		uint64_t mount_id, bool read_only, cap_rights_t rights, struct filesystem_node_info info,
+		bool* out_transferred) {
 	struct vfs_directory* directory;
 	struct filesystem_open_response response;
 	cap_id_t published_cap = CAP_ID_INVALID;
 	syscall_status_t status;
+	if (out_transferred != NULL) *out_transferred = false;
 
 	directory = calloc(1u, sizeof(*directory));
 	if (directory == NULL) {
@@ -303,18 +305,22 @@ static bool reply_open_directory(const struct cap_request* call, const char* pat
 		.info = info,
 		.capability = published_cap,
 	};
-	if (reply_request(call->call_id, &response, sizeof(response), SYSCALL_STATUS_OK)) return true;
+	if (reply_request(call->call_id, &response, sizeof(response), SYSCALL_STATUS_OK)) {
+		if (out_transferred != NULL) *out_transferred = true;
+		return true;
+	}
 	(void)cap_unpublish(vfs_endpoint, directory_object_id(directory));
 	unlink_directory(directory);
 	release_directory(directory);
 	return false;
 }
 
-static bool reply_open_file(
-		const struct cap_request* call, cap_id_t raw_cap, cap_rights_t rights, struct filesystem_node_info info) {
+static bool reply_open_file(const struct cap_request* call, cap_id_t raw_cap, cap_rights_t rights,
+		struct filesystem_node_info info, bool* out_transferred) {
 	struct filesystem_open_response response;
 	cap_id_t delegated = CAP_ID_INVALID;
 	syscall_status_t status;
+	if (out_transferred != NULL) *out_transferred = false;
 
 	status = cap_delegate(raw_cap, call->caller, CAP_CALL | rights, &delegated);
 	if (status == SYSCALL_STATUS_OK) {
@@ -333,17 +339,22 @@ static bool reply_open_file(
 		.info = info,
 		.capability = delegated,
 	};
-	if (reply_request(call->call_id, &response, sizeof(response), SYSCALL_STATUS_OK)) return true;
+	if (reply_request(call->call_id, &response, sizeof(response), SYSCALL_STATUS_OK)) {
+		if (out_transferred != NULL) *out_transferred = true;
+		return true;
+	}
 	(void)cap_revoke(delegated, 0u);
 	return false;
 }
 
 static bool reply_open_node(const struct cap_request* call, const char* path, size_t path_size, cap_rights_t rights,
-		struct filesystem_node_handle* node, struct vfs_mount* mount) {
+		struct filesystem_node_handle* node, struct vfs_mount* mount, bool* out_transferred) {
 	bool read_only = mount->read_only || (node->info.flags & FILESYSTEM_NODE_READ_ONLY) != 0u;
 	apply_mount_flags(path, path_size, read_only, &node->info);
-	if (node->info.type == FILESYSTEM_NODE_FILE) return reply_open_file(call, node->capability, rights, node->info);
-	return reply_open_directory(call, path, path_size, node->capability, mount->id, read_only, rights, node->info);
+	if (node->info.type == FILESYSTEM_NODE_FILE)
+		return reply_open_file(call, node->capability, rights, node->info, out_transferred);
+	return reply_open_directory(
+			call, path, path_size, node->capability, mount->id, read_only, rights, node->info, out_transferred);
 }
 
 static struct filesystem_call_result open_raw_node(struct vfs_mount* mount, const char* path, size_t path_size,
@@ -359,7 +370,7 @@ static struct filesystem_call_result open_raw_node(struct vfs_mount* mount, cons
 				mount->root_cap, relative, relative_size, rights | CAP_READ | CAP_DELEGATE, out_node);
 	}
 	out_node->info = mount->root_info;
-	status = cap_delegate(mount->root_cap, vfs_pid, CAP_CALL | CAP_READ, &out_node->capability);
+	status = cap_delegate(mount->root_cap, vfs_pid, CAP_CALL | CAP_READ | (rights & CAP_WRITE), &out_node->capability);
 	return (struct filesystem_call_result){
 		.status = status == SYSCALL_STATUS_OK ? FILESYSTEM_STATUS_OK : FILESYSTEM_STATUS_NONE,
 		.transport_status = status,
@@ -379,13 +390,13 @@ static bool open_path(const struct cap_request* call, const char* path, size_t p
 			.size = 0u,
 		};
 		if (path_size != 1u) return reply_domain(call, FILESYSTEM_STATUS_NOT_FOUND);
-		return reply_open_directory(call, path, path_size, CAP_ID_INVALID, 0u, true, rights, info);
+		return reply_open_directory(call, path, path_size, CAP_ID_INVALID, 0u, true, rights, info, NULL);
 	}
 	if (mount->read_only && (rights & CAP_WRITE) != 0u) return reply_domain(call, FILESYSTEM_STATUS_READ_ONLY);
 	result = open_raw_node(mount, path, path_size, rights, &node);
 	if (result.transport_status != SYSCALL_STATUS_OK) return reply_call_failure(call, result);
 	if (result.status != FILESYSTEM_STATUS_OK) return reply_call_failure(call, result);
-	return reply_open_node(call, path, path_size, rights, &node, mount);
+	return reply_open_node(call, path, path_size, rights, &node, mount, NULL);
 }
 
 static bool handle_open(const struct cap_request* call, const void* data) {
@@ -399,6 +410,7 @@ static bool handle_open(const struct cap_request* call, const void* data) {
 			(expected_size = sizeof(request) + request.path_size) != call->request_size ||
 			call->response_capacity < sizeof(struct filesystem_open_response) || !node_rights_valid(request.rights))
 		return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
+	if ((request.rights & ~call->rights) != 0u) return reply_transport(call, SYSCALL_STATUS_DENIED);
 	path = (const char*)data + sizeof(request);
 	if (!absolute_path_valid(path, request.path_size)) return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
 	return open_path(call, path, request.path_size, request.rights);
@@ -419,7 +431,7 @@ static bool create_path(const struct cap_request* call, const char* path, size_t
 	if (mount == NULL || mount->read_only) return reply_domain(call, FILESYSTEM_STATUS_READ_ONLY);
 	relative_path(mount, path, path_size, &relative, &relative_size);
 	if (relative_size == 0u) return reply_domain(call, FILESYSTEM_STATUS_ALREADY_EXISTS);
-	raw_rights = expected_type == FILESYSTEM_NODE_FILE ? rights | CAP_DELEGATE : CAP_READ;
+	raw_rights = expected_type == FILESYSTEM_NODE_FILE ? rights | CAP_DELEGATE : CAP_READ | (rights & CAP_WRITE);
 	if (expected_type == FILESYSTEM_NODE_FILE) {
 		result = filesystem_directory_create_file(mount->root_cap, relative, relative_size, raw_rights, &node);
 	}
@@ -428,7 +440,18 @@ static bool create_path(const struct cap_request* call, const char* path, size_t
 	}
 	if (result.transport_status != SYSCALL_STATUS_OK || result.status != FILESYSTEM_STATUS_OK)
 		return reply_call_failure(call, result);
-	return reply_open_node(call, path, path_size, rights, &node, mount);
+	bool transferred = false;
+	bool replied = reply_open_node(call, path, path_size, rights, &node, mount, &transferred);
+	if (!transferred) {
+		struct filesystem_call_result rollback = filesystem_directory_remove(mount->root_cap, relative, relative_size);
+		if (rollback.transport_status != SYSCALL_STATUS_OK || rollback.status != FILESYSTEM_STATUS_OK)
+			printf("vfs: failed to roll back creation at %.*s: transport=%u status=%u\n",
+					(int)path_size,
+					path,
+					(unsigned)rollback.transport_status,
+					(unsigned)rollback.status);
+	}
+	return replied;
 }
 
 static bool handle_create(const struct cap_request* call, const void* data, uint32_t expected_type) {
@@ -442,6 +465,7 @@ static bool handle_create(const struct cap_request* call, const void* data, uint
 			(expected_size = sizeof(request) + request.path_size) != call->request_size ||
 			call->response_capacity < sizeof(struct filesystem_open_response) || !node_rights_valid(request.rights))
 		return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
+	if ((request.rights & ~call->rights) != 0u) return reply_transport(call, SYSCALL_STATUS_DENIED);
 	path = (const char*)data + sizeof(request);
 	if (!absolute_path_valid(path, request.path_size)) return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
 	return create_path(call, path, request.path_size, request.rights, expected_type);
