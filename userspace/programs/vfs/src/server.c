@@ -33,6 +33,7 @@ struct vfs_mount {
 	size_t path_size;
 	cap_id_t root_cap;
 	struct filesystem_node_info root_info;
+	uint32_t flags;
 	bool read_only;
 	bool synthetic;
 	struct vfs_mount* next;
@@ -155,6 +156,13 @@ static void release_directory(struct vfs_directory* directory) {
 static struct vfs_mount* find_exact_mount(const char* path, size_t path_size) {
 	for (struct vfs_mount* mount = mounts; mount != NULL; mount = mount->next) {
 		if (path_equal(mount->path, mount->path_size, path, path_size)) return mount;
+	}
+	return NULL;
+}
+
+static struct vfs_mount* find_mount_by_id(uint64_t id) {
+	for (struct vfs_mount* mount = mounts; mount != NULL; mount = mount->next) {
+		if (mount->id == id) return mount;
 	}
 	return NULL;
 }
@@ -793,6 +801,19 @@ static bool handle_directory_info(const struct cap_request* call, struct vfs_dir
 	return reply_request(call->call_id, &response, sizeof(response), SYSCALL_STATUS_OK);
 }
 
+static bool synthetic_mount_needs_entry(
+		struct vfs_mount* mount, struct vfs_directory* directory, const char** out_name, size_t* out_name_size) {
+	struct filesystem_node_handle raw_node = {.capability = CAP_ID_INVALID};
+	if (!mount->synthetic || !directory->attached || !mount_child_name(mount, directory, out_name, out_name_size))
+		return false;
+	struct vfs_mount* backing = find_mount_by_id(directory->mount_id);
+	if (backing == NULL) return true;
+	struct filesystem_call_result result = open_raw_node(backing, mount->path, mount->path_size, CAP_READ, &raw_node);
+	if (result.transport_status != SYSCALL_STATUS_OK || result.status != FILESYSTEM_STATUS_OK) return true;
+	if (raw_node.capability != CAP_ID_INVALID) (void)cap_drop(raw_node.capability);
+	return false;
+}
+
 static bool handle_directory_enumerate(
 		const struct cap_request* call, struct vfs_directory* directory, const void* data) {
 	struct filesystem_directory_enumerate_request request;
@@ -838,7 +859,7 @@ static bool handle_directory_enumerate(
 	for (struct vfs_mount* mount = mounts; mount != NULL; mount = mount->next) {
 		const char* name;
 		size_t name_size;
-		if (mount->synthetic && mount_child_name(mount, directory, &name, &name_size)) synthetic_count++;
+		if (synthetic_mount_needs_entry(mount, directory, &name, &name_size)) synthetic_count++;
 	}
 	total = raw_total + synthetic_count;
 	uint64_t synthetic_offset = request.offset > raw_total ? request.offset - raw_total : 0u;
@@ -847,7 +868,7 @@ static bool handle_directory_enumerate(
 		for (struct vfs_mount* mount = mounts; mount != NULL && returned < request.count; mount = mount->next) {
 			const char* name;
 			size_t name_size;
-			if (!mount->synthetic || !mount_child_name(mount, directory, &name, &name_size)) continue;
+			if (!synthetic_mount_needs_entry(mount, directory, &name, &name_size)) continue;
 			if (index++ < synthetic_offset) continue;
 			struct filesystem_directory_entry* entry = &response->entries[returned++];
 			*entry = (struct filesystem_directory_entry){
@@ -871,9 +892,10 @@ static bool handle_directory_enumerate(
 }
 
 static uint64_t allocate_mount_id(void) {
-	uint64_t id = next_mount_id++;
-	if (id == 0u) id = next_mount_id++;
-	return id;
+	for (;;) {
+		uint64_t id = next_mount_id++;
+		if (id != 0u && find_mount_by_id(id) == NULL) return id;
+	}
 }
 
 static bool install_mount(const struct cap_request* call, const char* path, size_t path_size, cap_id_t root_capability,
@@ -901,6 +923,7 @@ static bool install_mount(const struct cap_request* call, const char* path, size
 	mount->path_size = path_size;
 	mount->root_cap = root_capability;
 	mount->root_info = info;
+	mount->flags = flags;
 	mount->read_only = (flags & VFS_MOUNT_READ_ONLY) != 0u || (info.flags & FILESYSTEM_NODE_READ_ONLY) != 0u;
 	mount->synthetic = synthetic;
 	insert_mount(mount);
@@ -940,7 +963,12 @@ static bool handle_mount(const struct cap_request* call, const void* data) {
 		return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
 	path = (const char*)data + sizeof(request);
 	if (!absolute_path_valid(path, request.path_size)) return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
-	if (find_exact_mount(path, request.path_size) != NULL) return reply_domain(call, FILESYSTEM_STATUS_ALREADY_EXISTS);
+	struct vfs_mount* existing = find_exact_mount(path, request.path_size);
+	if (existing != NULL) {
+		if (existing->root_cap == request.root_capability && existing->flags == request.flags)
+			return reply_domain(call, FILESYSTEM_STATUS_OK);
+		return reply_domain(call, FILESYSTEM_STATUS_ALREADY_EXISTS);
+	}
 	result = inspect_path(path, request.path_size, &node);
 	if (result.transport_status != SYSCALL_STATUS_OK) return reply_call_failure(call, result);
 	if (result.status == FILESYSTEM_STATUS_OK) {
@@ -970,7 +998,7 @@ static bool handle_mount(const struct cap_request* call, const void* data) {
 static bool remove_mount(const struct cap_request* call, struct vfs_mount* mount) {
 	syscall_status_t status;
 
-	if (mount == NULL) return reply_domain(call, FILESYSTEM_STATUS_NOT_FOUND);
+	if (mount == NULL) return reply_domain(call, FILESYSTEM_STATUS_OK);
 	if (mount_has_children(mount)) return reply_domain(call, FILESYSTEM_STATUS_BUSY);
 	status = cap_drop(mount->root_cap);
 	if (status != SYSCALL_STATUS_OK) return reply_transport(call, status);

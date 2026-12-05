@@ -187,12 +187,17 @@ struct filesystem_call_result vfs_directory_mount(
 	};
 	memcpy(request->path, path, path_size);
 	call_result = call_fixed(vfs_cap, request, request_size, &response, sizeof(response));
+	if (call_result.transport_status != SYSCALL_STATUS_OK)
+		call_result = call_fixed(vfs_cap, request, request_size, &response, sizeof(response));
 	free(request);
 	return call_result;
 }
 
 struct filesystem_call_result vfs_directory_unmount(cap_id_t vfs_cap, const void* path, size_t path_size) {
-	return path_call(vfs_cap, VFS_OP_UNMOUNT, path, path_size, true);
+	struct filesystem_call_result call_result = path_call(vfs_cap, VFS_OP_UNMOUNT, path, path_size, true);
+	if (call_result.transport_status != SYSCALL_STATUS_OK)
+		call_result = path_call(vfs_cap, VFS_OP_UNMOUNT, path, path_size, true);
+	return call_result;
 }
 
 struct filesystem_call_result vfs_directory_info(cap_id_t directory_cap, struct filesystem_node_info* out_info) {
