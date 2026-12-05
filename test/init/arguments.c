@@ -76,3 +76,23 @@ Test(init_supervisor, only_a_stable_run_resets_restart_history) {
 	supervisor_restart_stopped(&policy, 100u + SUPERVISOR_STABLE_RUNTIME_NS);
 	cr_assert_eq(policy.restart_count, 0u);
 }
+
+Test(init_supervisor, dependency_loss_selects_transitive_running_dependents) {
+	const uint64_t shell = 1ull << SUPERVISED_SHELL;
+	const uint64_t text_input = 1ull << SUPERVISED_TEXT_INPUT;
+	const uint64_t keyboard = 1ull << SUPERVISED_KEYBOARD_CONTROLLER;
+	const uint64_t input_manager = 1ull << SUPERVISED_INPUT_MANAGER;
+	const uint64_t device_manager = 1ull << SUPERVISED_DEVICE_MANAGER;
+
+	cr_assert_eq(supervisor_dependent_mask(SUPERVISED_TERMINAL), (1ull << SUPERVISED_TTY_SESSION) | shell);
+	cr_assert_eq(supervisor_dependent_mask(SUPERVISED_TTY_SESSION), shell);
+	cr_assert_eq(supervisor_dependent_mask(SUPERVISED_INPUT_MANAGER), keyboard | text_input | shell);
+	cr_assert_eq(supervisor_dependent_mask(SUPERVISED_KEYBOARD_CONTROLLER), text_input | shell);
+	cr_assert_eq(supervisor_dependent_mask(SUPERVISED_TEXT_INPUT), shell);
+	cr_assert_eq(supervisor_dependent_mask(SUPERVISED_DEVICE_MANAGER), input_manager | keyboard | text_input | shell);
+	cr_assert((supervisor_dependent_mask(SUPERVISED_VFS) & (device_manager | shell)) == (device_manager | shell));
+	cr_assert_eq(supervisor_dependent_mask(SUPERVISED_LOADER), 0u);
+	cr_assert_eq(supervisor_dependent_mask(SUPERVISED_BOOTFS), 0u);
+	cr_assert_eq(supervisor_dependent_mask(SUPERVISED_SHELL), 0u);
+	cr_assert_eq(__builtin_popcountll(supervisor_dependent_mask(SUPERVISED_REGISTRY)), SUPERVISED_PROCESS_COUNT - 1u);
+}

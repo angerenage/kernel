@@ -50,21 +50,6 @@
 
 static process_id_t supervisor_pid = PROCESS_PID_INVALID;
 
-enum supervised_process_id {
-	SUPERVISED_REGISTRY = 0u,
-	SUPERVISED_VFS,
-	SUPERVISED_BOOTFS,
-	SUPERVISED_TERMINAL,
-	SUPERVISED_TTY_SESSION,
-	SUPERVISED_LOADER,
-	SUPERVISED_INPUT_MANAGER,
-	SUPERVISED_KEYBOARD_CONTROLLER,
-	SUPERVISED_TEXT_INPUT,
-	SUPERVISED_DEVICE_MANAGER,
-	SUPERVISED_SHELL,
-	SUPERVISED_PROCESS_COUNT,
-};
-
 enum supervised_process_state {
 	SUPERVISED_PROCESS_STOPPED = 0u,
 	SUPERVISED_PROCESS_STARTING,
@@ -80,6 +65,15 @@ struct supervised_process {
 	struct supervisor_restart_policy restart;
 	cap_id_t process_cap;
 };
+
+static void terminate_process_dependents(
+		struct supervised_process processes[SUPERVISED_PROCESS_COUNT], enum supervised_process_id provider) {
+	uint64_t mask = supervisor_dependent_mask(provider);
+	for (enum supervised_process_id id = SUPERVISED_REGISTRY; id < SUPERVISED_PROCESS_COUNT; id++) {
+		if ((mask & (1ull << id)) != 0u && processes[id].state == SUPERVISED_PROCESS_RUNNING)
+			(void)process_kill(processes[id].process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+	}
+}
 
 enum supervisor_event_op {
 	SUPERVISOR_EVENT_PROCESS_EXIT = 0u,
@@ -1083,7 +1077,7 @@ int supervisor_run(struct init_state* init, cap_id_t registry_process_cap) {
 				continue;
 			}
 		}
-		if (driver_catalog_updated && !shell_started) {
+		if (driver_catalog_updated && terminal_ready && tty_session_ready && text_input_started && !shell_started) {
 			if (!terminal_available) {
 				processes[SUPERVISED_SHELL].state = SUPERVISED_PROCESS_DISABLED;
 				shell_started = true;
@@ -1180,6 +1174,7 @@ int supervisor_run(struct init_state* init, cap_id_t registry_process_cap) {
 					(unsigned long long)event.exit_code);
 			process_record_runtime(process);
 			process->process_cap = CAP_ID_INVALID;
+			terminate_process_dependents(processes, event.process);
 			switch (event.process) {
 			case SUPERVISED_REGISTRY:
 				(void)registry_set_capability(CAP_ID_INVALID);
@@ -1207,9 +1202,7 @@ int supervisor_run(struct init_state* init, cap_id_t registry_process_cap) {
 				memset(configured_mounts, 0, sizeof(configured_mounts));
 				(void)display_set_standard_streams(CAP_ID_INVALID, init->serial_stream_cap, init->serial_stream_cap);
 				for (enum supervised_process_id id = SUPERVISED_VFS; id < SUPERVISED_PROCESS_COUNT; id++) {
-					if (processes[id].state == SUPERVISED_PROCESS_RUNNING)
-						(void)process_kill(processes[id].process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
-					else if (processes[id].state == SUPERVISED_PROCESS_DISABLED)
+					if (processes[id].state == SUPERVISED_PROCESS_DISABLED)
 						processes[id].state = SUPERVISED_PROCESS_STOPPED;
 				}
 				break;
