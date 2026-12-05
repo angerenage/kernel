@@ -200,6 +200,25 @@ struct filesystem_call_result vfs_directory_unmount(cap_id_t vfs_cap, const void
 	return call_result;
 }
 
+struct filesystem_call_result vfs_replace_root(
+		cap_id_t vfs_cap, cap_id_t root_cap, uint32_t root_flags, cap_id_t boot_cap) {
+	const struct vfs_replace_root_request request = {
+		.header = {.op = VFS_OP_REPLACE_ROOT},
+		.root_flags = root_flags,
+		.root_capability = root_cap,
+		.boot_capability = boot_cap,
+	};
+	struct filesystem_response_header response;
+	if (vfs_cap == CAP_ID_INVALID || root_cap == CAP_ID_INVALID || boot_cap == CAP_ID_INVALID ||
+			(root_flags & ~VFS_MOUNT_READ_ONLY) != 0u)
+		return local_error();
+	struct filesystem_call_result call_result =
+			call_fixed(vfs_cap, &request, sizeof(request), &response, sizeof(response));
+	if (call_result.transport_status != SYSCALL_STATUS_OK)
+		call_result = call_fixed(vfs_cap, &request, sizeof(request), &response, sizeof(response));
+	return call_result;
+}
+
 struct filesystem_call_result vfs_directory_info(cap_id_t directory_cap, struct filesystem_node_info* out_info) {
 	return filesystem_directory_info(directory_cap, out_info);
 }

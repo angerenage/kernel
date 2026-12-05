@@ -28,6 +28,10 @@ struct filesystem_call_result vfs_directory_mount(
 /* Unmount the raw filesystem covering exactly one absolute path. */
 struct filesystem_call_result vfs_directory_unmount(cap_id_t vfs_cap, const void* path, size_t path_size);
 
+/* Atomically replace / and retain a delegated boot directory at /boot. */
+struct filesystem_call_result vfs_replace_root(
+		cap_id_t vfs_cap, cap_id_t root_cap, uint32_t root_flags, cap_id_t boot_cap);
+
 /* Read metadata from a VFS-directory capability. */
 struct filesystem_call_result vfs_directory_info(cap_id_t directory_cap, struct filesystem_node_info* out_info);
 

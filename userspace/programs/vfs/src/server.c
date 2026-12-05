@@ -898,26 +898,44 @@ static uint64_t allocate_mount_id(void) {
 	}
 }
 
-static bool install_mount(const struct cap_request* call, const char* path, size_t path_size, cap_id_t root_capability,
-		uint32_t flags, bool synthetic) {
+static void free_mount_record(struct vfs_mount* mount) {
+	if (mount == NULL) return;
+	free(mount->path);
+	free(mount);
+}
+
+static struct filesystem_call_result prepare_mount(const char* path, size_t path_size, cap_id_t root_capability,
+		uint32_t flags, bool synthetic, struct vfs_mount** out_mount) {
 	struct filesystem_node_info info;
 	struct filesystem_call_result result = filesystem_directory_info(root_capability, &info);
-	struct vfs_mount* mount;
 	cap_id_t probe = CAP_ID_INVALID;
-	syscall_status_t status;
-
-	if (result.transport_status != SYSCALL_STATUS_OK || result.status != FILESYSTEM_STATUS_OK)
-		return reply_call_failure(call, result);
-	if (info.type != FILESYSTEM_NODE_DIRECTORY) return reply_domain(call, FILESYSTEM_STATUS_NOT_DIRECTORY);
-	status = cap_delegate(root_capability, vfs_pid, CAP_CALL | CAP_READ, &probe);
+	*out_mount = NULL;
+	if (result.transport_status != SYSCALL_STATUS_OK || result.status != FILESYSTEM_STATUS_OK) return result;
+	if (info.type != FILESYSTEM_NODE_DIRECTORY)
+		return (struct filesystem_call_result){
+			.status = FILESYSTEM_STATUS_NOT_DIRECTORY,
+			.transport_status = SYSCALL_STATUS_OK,
+		};
+	syscall_status_t status = cap_delegate(root_capability, vfs_pid, CAP_CALL | CAP_READ, &probe);
 	if (status == SYSCALL_STATUS_OK) status = cap_drop(probe);
-	if (status != SYSCALL_STATUS_OK) return reply_transport(call, status);
-	mount = calloc(1u, sizeof(*mount));
-	if (mount == NULL) return reply_transport(call, SYSCALL_STATUS_FAILED);
+	if (status != SYSCALL_STATUS_OK)
+		return (struct filesystem_call_result){
+			.status = FILESYSTEM_STATUS_NONE,
+			.transport_status = status,
+		};
+	struct vfs_mount* mount = calloc(1u, sizeof(*mount));
+	if (mount == NULL)
+		return (struct filesystem_call_result){
+			.status = FILESYSTEM_STATUS_NONE,
+			.transport_status = SYSCALL_STATUS_FAILED,
+		};
 	mount->path = path_copy(path, path_size);
 	if (mount->path == NULL) {
 		free(mount);
-		return reply_transport(call, SYSCALL_STATUS_FAILED);
+		return (struct filesystem_call_result){
+			.status = FILESYSTEM_STATUS_NONE,
+			.transport_status = SYSCALL_STATUS_FAILED,
+		};
 	}
 	mount->id = allocate_mount_id();
 	mount->path_size = path_size;
@@ -926,11 +944,23 @@ static bool install_mount(const struct cap_request* call, const char* path, size
 	mount->flags = flags;
 	mount->read_only = (flags & VFS_MOUNT_READ_ONLY) != 0u || (info.flags & FILESYSTEM_NODE_READ_ONLY) != 0u;
 	mount->synthetic = synthetic;
+	*out_mount = mount;
+	return (struct filesystem_call_result){
+		.status = FILESYSTEM_STATUS_OK,
+		.transport_status = SYSCALL_STATUS_OK,
+	};
+}
+
+static bool install_mount(const struct cap_request* call, const char* path, size_t path_size, cap_id_t root_capability,
+		uint32_t flags, bool synthetic) {
+	struct vfs_mount* mount = NULL;
+	struct filesystem_call_result result = prepare_mount(path, path_size, root_capability, flags, synthetic, &mount);
+	if (result.transport_status != SYSCALL_STATUS_OK || result.status != FILESYSTEM_STATUS_OK)
+		return reply_call_failure(call, result);
 	insert_mount(mount);
 	if (reply_domain(call, FILESYSTEM_STATUS_OK)) return true;
 	unlink_mount(mount);
-	free(mount->path);
-	free(mount);
+	free_mount_record(mount);
 	return false;
 }
 
@@ -1027,6 +1057,53 @@ static bool handle_unmount(const struct cap_request* call, const void* data) {
 	return remove_mount(call, find_exact_mount(path, request.path_size));
 }
 
+static bool handle_replace_root(const struct cap_request* call, const void* data) {
+	static const char root_path[] = "/";
+	static const char boot_path[] = "/boot";
+	struct vfs_replace_root_request request;
+	struct vfs_mount* new_root = NULL;
+	struct vfs_mount* new_boot = NULL;
+	if (!request_has_rights(call, CAP_CALL | CAP_MANAGE)) return reply_transport(call, SYSCALL_STATUS_DENIED);
+	if (!copy_request(call, data, &request, sizeof(request)) || call->request_size != sizeof(request) ||
+			call->response_capacity < sizeof(struct filesystem_response_header) || request.reserved != 0u ||
+			(request.root_flags & ~VFS_MOUNT_READ_ONLY) != 0u || request.root_capability == CAP_ID_INVALID ||
+			request.boot_capability == CAP_ID_INVALID || request.root_capability == request.boot_capability)
+		return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
+	struct vfs_mount* root = find_exact_mount(root_path, sizeof(root_path) - 1u);
+	struct vfs_mount* boot = find_exact_mount(boot_path, sizeof(boot_path) - 1u);
+	if (root != NULL && boot != NULL && root->root_cap == request.root_capability &&
+			root->flags == request.root_flags && boot->root_cap == request.boot_capability &&
+			boot->flags == VFS_MOUNT_READ_ONLY)
+		return reply_domain(call, FILESYSTEM_STATUS_OK);
+	if (root == NULL || boot != NULL || mounts != root || root->next != NULL ||
+			root->root_cap == request.root_capability)
+		return reply_domain(call, FILESYSTEM_STATUS_BUSY);
+	struct filesystem_call_result result = prepare_mount(
+			root_path, sizeof(root_path) - 1u, request.root_capability, request.root_flags, true, &new_root);
+	if (result.transport_status == SYSCALL_STATUS_OK && result.status == FILESYSTEM_STATUS_OK)
+		result = prepare_mount(
+				boot_path, sizeof(boot_path) - 1u, request.boot_capability, VFS_MOUNT_READ_ONLY, true, &new_boot);
+	if (result.transport_status != SYSCALL_STATUS_OK || result.status != FILESYSTEM_STATUS_OK) {
+		free_mount_record(new_boot);
+		free_mount_record(new_root);
+		return reply_call_failure(call, result);
+	}
+	syscall_status_t status = cap_drop(root->root_cap);
+	if (status != SYSCALL_STATUS_OK) {
+		free_mount_record(new_boot);
+		free_mount_record(new_root);
+		return reply_transport(call, status);
+	}
+	unlink_mount(root);
+	for (struct vfs_directory* item = directories; item != NULL; item = item->next) {
+		if (item->mount_id == root->id) item->attached = false;
+	}
+	free_mount_record(root);
+	insert_mount(new_root);
+	insert_mount(new_boot);
+	return reply_domain(call, FILESYSTEM_STATUS_OK);
+}
+
 static bool dispatch_service(
 		const struct cap_request* call, const void* data, const struct filesystem_request_header* header) {
 	switch (header->op) {
@@ -1044,6 +1121,8 @@ static bool dispatch_service(
 		return handle_mount(call, data);
 	case VFS_OP_UNMOUNT:
 		return handle_unmount(call, data);
+	case VFS_OP_REPLACE_ROOT:
+		return handle_replace_root(call, data);
 	default:
 		return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
 	}

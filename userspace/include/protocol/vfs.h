@@ -24,6 +24,7 @@ enum vfs_op {
 	VFS_OP_RENAME = 4u,
 	VFS_OP_MOUNT = 5u,
 	VFS_OP_UNMOUNT = 6u,
+	VFS_OP_REPLACE_ROOT = 7u,
 };
 
 /* Followed by path_size bytes containing one normalized absolute path. */
@@ -75,6 +76,15 @@ struct vfs_mount_request {
 	uint8_t path[];
 };
 
+/* Atomically replace / and retain the prior boot provider at /boot. */
+struct vfs_replace_root_request {
+	struct filesystem_request_header header;
+	uint32_t root_flags;
+	uint32_t reserved;
+	cap_id_t root_capability;
+	cap_id_t boot_capability;
+};
+
 /*
  * Namespace reads require CAP_CALL | CAP_READ, mutations require CAP_CALL |
  * CAP_WRITE, and mount management requires CAP_CALL | CAP_MANAGE.
@@ -95,6 +105,11 @@ struct vfs_mount_request {
  * contents reappear afterward. Existing node capabilities remain valid, and
  * nested mounts make their ancestor mount busy. A mounted directory reports
  * FILESYSTEM_NODE_MOUNT_POINT in its metadata.
+ *
+ * REPLACE_ROOT atomically replaces the sole root mount and installs a supplied
+ * boot directory at /boot. Both capabilities must already target the VFS.
+ * Validation and allocation complete before the old root is released. Repeating
+ * a committed request with the same capabilities and flags succeeds.
  *
  * Namespace paths are normalized absolute paths. '/' names the global root;
  * all other paths use the raw-filesystem component rules. RENAME across mount
