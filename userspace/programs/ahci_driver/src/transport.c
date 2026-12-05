@@ -1,6 +1,7 @@
 #include "transport.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <base/channel.h>
@@ -24,7 +25,8 @@
 #include "port.h"
 #include "registers.h"
 
-#define AHCI_MAX_SESSION_BUFFERS 8u
+/* Cover every ATA block-session slot plus the SATAPI media probe. */
+#define AHCI_MAX_SESSION_BUFFERS 65u
 #define AHCI_SESSION_OBJECT_BASE 0x100000000ull
 #define AHCI_PORT_PROVIDER_RIGHTS (AHCI_TRANSPORT_DRIVER_RIGHTS | CAP_DELEGATE)
 #define AHCI_SESSION_RIGHTS AHCI_TRANSPORT_DRIVER_RIGHTS
@@ -45,7 +47,7 @@ struct ahci_session {
 	process_id_t caller;
 	struct ahci_port* port;
 	uint64_t next_buffer_id;
-	struct ahci_client_buffer buffers[AHCI_MAX_SESSION_BUFFERS];
+	struct ahci_client_buffer* buffers;
 };
 
 struct ahci_transport {
@@ -149,7 +151,9 @@ static void release_buffer(struct ahci_client_buffer* buffer) {
 
 static void release_session(struct ahci_session* session) {
 	if (session == NULL || !session->active) return;
-	for (size_t index = 0u; index < AHCI_MAX_SESSION_BUFFERS; index++) release_buffer(&session->buffers[index]);
+	for (size_t index = 0u; session->buffers != NULL && index < AHCI_MAX_SESSION_BUFFERS; index++)
+		release_buffer(&session->buffers[index]);
+	free(session->buffers);
 	*session = (struct ahci_session){0};
 }
 
@@ -174,8 +178,11 @@ static bool dispatch_open(struct ahci_transport* transport, struct ahci_port* po
 		.port = port,
 		.next_buffer_id = 1u,
 	};
-	for (size_t index = 0u; index < AHCI_MAX_SESSION_BUFFERS; index++)
-		session->buffers[index].client_cap = CAP_ID_INVALID;
+	session->buffers = calloc(AHCI_MAX_SESSION_BUFFERS, sizeof(*session->buffers));
+	if (session->buffers == NULL) {
+		release_session(session);
+		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+	}
 	response.kind = port->kind;
 	response.port = port->index;
 	response.max_transfer_size = AHCI_TRANSPORT_MAX_TRANSFER;
