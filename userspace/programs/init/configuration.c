@@ -238,7 +238,8 @@ enum init_configuration_status init_configuration_load(
 		goto cleanup;
 	}
 	document_initialized = true;
-	if (yaml_document_get_root_node(&document) != NULL) configuration_status = INIT_CONFIGURATION_INVALID;
+	if (yaml_document_get_root_node(&document) != NULL || !parser.stream_end_produced)
+		configuration_status = INIT_CONFIGURATION_INVALID;
 
 cleanup:
 	if (document_initialized) yaml_document_delete(&document);
