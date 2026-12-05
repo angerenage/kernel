@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <system/capability.h>
+#include <system/process.h>
 
 static bool add_size(size_t left, size_t right, size_t* out) {
 	if (right > SIZE_MAX - left) return false;
@@ -333,6 +334,32 @@ syscall_status_t dm_builder_finish_property(struct dm_builder* builder) {
 	return SYSCALL_STATUS_OK;
 }
 
+static void discard_active_property(struct dm_builder* builder) {
+	struct dm_property* property = builder->active_property;
+	struct dm_property* previous = NULL;
+	for (struct dm_property* item = builder->properties; item != property; item = item->next) previous = item;
+	if (previous == NULL) builder->properties = NULL;
+	else previous->next = NULL;
+	builder->properties_tail = previous;
+	builder->property_count--;
+	builder->accounted_size -= sizeof(*property) + property->name.size + property->value_size;
+	builder->active_property = NULL;
+	builder->active_property_written = 0u;
+	free(property->name.data);
+	free(property->value);
+	free(property);
+}
+
+syscall_status_t dm_builder_add_property(struct dm_builder* builder, const void* name, size_t name_size,
+		enum device_property_type type, uint64_t element_count, const void* value, size_t value_size) {
+	syscall_status_t status = dm_builder_begin_property(builder, name, name_size, type, element_count, value_size);
+	if (status != SYSCALL_STATUS_OK) return status;
+	status = dm_builder_append_property(builder, 0u, value, value_size);
+	if (status == SYSCALL_STATUS_OK) status = dm_builder_finish_property(builder);
+	if (status != SYSCALL_STATUS_OK) discard_active_property(builder);
+	return status;
+}
+
 const struct dm_resource* dm_device_find_resource(const struct dm_device* device, const void* name, size_t name_size) {
 	for (const struct dm_resource* resource = device->resources; resource != NULL; resource = resource->next)
 		if (string_equal(&resource->name, name, name_size)) return resource;
@@ -345,11 +372,17 @@ static struct dm_resource* builder_find_resource(const struct dm_builder* builde
 	return NULL;
 }
 
-syscall_status_t dm_builder_add_resource(
-		struct dm_builder* builder, const void* name, size_t name_size, cap_id_t capability, cap_rights_t rights) {
+syscall_status_t dm_builder_add_resource(struct dm_builder* builder, cap_id_t manager_process_cap, const void* name,
+		size_t name_size, cap_id_t capability, cap_rights_t rights) {
 	struct dm_resource* resource;
-	if (builder == NULL || !dm_identifier_valid(name, name_size) || capability == CAP_ID_INVALID || rights == 0u)
+	bool valid;
+	if (builder == NULL || manager_process_cap == CAP_ID_INVALID || !dm_identifier_valid(name, name_size) ||
+			capability == CAP_ID_INVALID || rights == 0u)
 		return SYSCALL_STATUS_BAD_ARGUMENT;
+	syscall_status_t status =
+			process_validate_capability(manager_process_cap, capability, rights | CAP_DELEGATE, &valid);
+	if (status != SYSCALL_STATUS_OK) return status;
+	if (!valid) return SYSCALL_STATUS_BAD_ARGUMENT;
 	if (builder->resource_count >= DEVICE_MAX_RESOURCES) return SYSCALL_STATUS_UNAVAILABLE;
 	if (builder_find_resource(builder, name, name_size) != NULL) return SYSCALL_STATUS_BAD_ARGUMENT;
 	if (!reserve(builder, sizeof(*resource) + name_size)) return SYSCALL_STATUS_UNAVAILABLE;
@@ -387,6 +420,13 @@ static void unlink_builder(struct dm_state* state, struct dm_builder* builder) {
 syscall_status_t dm_builder_validate_commit(const struct dm_builder* builder) {
 	if (builder == NULL || builder->active_property != NULL || builder->compatible_count == 0u)
 		return SYSCALL_STATUS_BAD_ARGUMENT;
+	if (builder->parent != NULL) {
+		if (builder->name.data == NULL || builder->name.size == 0u) return SYSCALL_STATUS_BAD_ARGUMENT;
+		for (const struct dm_device* sibling = builder->parent->first_child; sibling != NULL;
+				sibling = sibling->next_sibling)
+			if (string_equal(&sibling->name, builder->name.data, builder->name.size))
+				return SYSCALL_STATUS_BAD_ARGUMENT;
+	}
 	return SYSCALL_STATUS_OK;
 }
 
@@ -463,4 +503,23 @@ void dm_device_rollback(struct dm_state* state, struct dm_device* device) {
 	state->devices_tail = NULL;
 	for (struct dm_device* item = state->devices; item != NULL; item = item->next) state->devices_tail = item;
 	release_device(device);
+}
+
+syscall_status_t dm_device_unpublish_subtree(
+		struct dm_device* device, dm_device_unpublish_fn unpublish, void* context) {
+	if (device == NULL || unpublish == NULL) return SYSCALL_STATUS_BAD_ARGUMENT;
+	for (struct dm_device* child = device->first_child; child != NULL; child = child->next_sibling) {
+		syscall_status_t status = dm_device_unpublish_subtree(child, unpublish, context);
+		if (status != SYSCALL_STATUS_OK) return status;
+	}
+	if (device->manager_cap == CAP_ID_INVALID) return SYSCALL_STATUS_OK;
+	syscall_status_t status = unpublish(context, device->id);
+	if (status == SYSCALL_STATUS_OK) device->manager_cap = CAP_ID_INVALID;
+	return status;
+}
+
+void dm_device_release_subtree(struct dm_state* state, struct dm_device* device) {
+	if (state == NULL || device == NULL) return;
+	while (device->first_child != NULL) dm_device_release_subtree(state, device->first_child);
+	dm_device_rollback(state, device);
 }

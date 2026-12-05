@@ -422,8 +422,12 @@ static void abort_owned_builders(
 		struct dm_builder* next = builder->next;
 		if ((builder->owner_binding == owner && builder->owner_generation == generation) ||
 				(builder->parent != NULL && in_generation_subtree(builder->parent, owner, generation))) {
-			(void)cap_unpublish(server->endpoint, builder->object_id);
-			dm_builder_abort(&server->state, builder);
+			syscall_status_t status = cap_unpublish(server->endpoint, builder->object_id);
+			if (status == SYSCALL_STATUS_OK) dm_builder_abort(&server->state, builder);
+			else
+				printf(DM_ERROR_PREFIX "unable to unpublish abandoned builder %llu: %u\n",
+						(unsigned long long)builder->object_id,
+						(unsigned)status);
 		}
 		builder = next;
 	}
@@ -453,12 +457,13 @@ static void free_binding(struct dm_driver_binding* binding) {
 	free(binding);
 }
 
-static void remove_descendant_bindings(
-		struct device_server* server, const struct dm_driver_binding* owner, uint64_t generation) {
+static bool in_device_subtree(const struct dm_device* device, const struct dm_device* root);
+
+static void remove_subtree_bindings(struct device_server* server, const struct dm_device* root) {
 	struct dm_driver_binding** cursor = &server->supervisor.bindings;
 	while (*cursor != NULL) {
 		struct dm_driver_binding* binding = *cursor;
-		if (!in_generation_subtree(binding->device, owner, generation)) {
+		if (!in_device_subtree(binding->device, root)) {
 			cursor = &binding->next;
 			continue;
 		}
@@ -468,13 +473,20 @@ static void remove_descendant_bindings(
 	}
 }
 
-static void remove_device_subtree(struct device_server* server, struct dm_device* device) {
-	while (device->first_child != NULL) remove_device_subtree(server, device->first_child);
-	(void)cap_unpublish(server->endpoint, device->id);
-	dm_device_rollback(&server->state, device);
+static syscall_status_t unpublish_device(void* context, uint64_t object_id) {
+	struct device_server* server = context;
+	return cap_unpublish(server->endpoint, object_id);
 }
 
-static void remove_generation_devices(
+static syscall_status_t remove_device_subtree(struct device_server* server, struct dm_device* device) {
+	syscall_status_t status = dm_device_unpublish_subtree(device, unpublish_device, server);
+	if (status != SYSCALL_STATUS_OK) return status;
+	remove_subtree_bindings(server, device);
+	dm_device_release_subtree(&server->state, device);
+	return SYSCALL_STATUS_OK;
+}
+
+static syscall_status_t remove_generation_devices(
 		struct device_server* server, const struct dm_driver_binding* owner, uint64_t generation) {
 	for (;;) {
 		struct dm_device* root = NULL;
@@ -484,8 +496,9 @@ static void remove_generation_devices(
 				break;
 			}
 		}
-		if (root == NULL) return;
-		remove_device_subtree(server, root);
+		if (root == NULL) return SYSCALL_STATUS_OK;
+		syscall_status_t status = remove_device_subtree(server, root);
+		if (status != SYSCALL_STATUS_OK) return status;
 	}
 }
 
@@ -514,18 +527,13 @@ static void finish_removed_children(struct device_server* server) {
 			}
 		}
 		if (root == NULL) return;
-		struct dm_driver_binding** cursor = &server->supervisor.bindings;
-		while (*cursor != NULL) {
-			struct dm_driver_binding* binding = *cursor;
-			if (!in_device_subtree(binding->device, root)) {
-				cursor = &binding->next;
-				continue;
-			}
-			binding->device->binding = NULL;
-			*cursor = binding->next;
-			free_binding(binding);
+		syscall_status_t status = remove_device_subtree(server, root);
+		if (status != SYSCALL_STATUS_OK) {
+			printf(DM_ERROR_PREFIX "unable to finish removal of device %llu: %u\n",
+					(unsigned long long)root->id,
+					(unsigned)status);
+			return;
 		}
-		remove_device_subtree(server, root);
 	}
 }
 
@@ -535,8 +543,15 @@ static void finish_teardowns(struct device_server* server) {
 				subtree_has_active_binding(server, owner, owner->generation))
 			continue;
 		bool fallback = owner->state == DM_DRIVER_WAITING_FOR_FALLBACK;
-		remove_descendant_bindings(server, owner, owner->generation);
-		remove_generation_devices(server, owner, owner->generation);
+		syscall_status_t status = remove_generation_devices(server, owner, owner->generation);
+		if (status != SYSCALL_STATUS_OK) {
+			owner->state = DM_DRIVER_QUARANTINED;
+			printf(DM_ERROR_PREFIX "unable to remove devices from generation %llu on device %llu: %u\n",
+					(unsigned long long)owner->generation,
+					(unsigned long long)owner->device->id,
+					(unsigned)status);
+			continue;
+		}
 		if (!fallback) {
 			binding_schedule_retry(server, owner);
 			fallback = owner->state == DM_DRIVER_WAITING_FOR_FALLBACK;
@@ -745,13 +760,15 @@ void dm_supervisor_catalog_updated(struct device_server* server) {
 
 syscall_status_t dm_supervisor_remove_child(struct device_server* server, struct dm_device* child) {
 	if (child == NULL || child->parent == NULL || child->removing) return SYSCALL_STATUS_BAD_ARGUMENT;
+	syscall_status_t result = SYSCALL_STATUS_OK;
 	child->removing = true;
 	struct dm_builder* builder = server->state.builders;
 	while (builder != NULL) {
 		struct dm_builder* next = builder->next;
 		if (builder->parent != NULL && in_device_subtree(builder->parent, child)) {
-			(void)cap_unpublish(server->endpoint, builder->object_id);
-			dm_builder_abort(&server->state, builder);
+			syscall_status_t status = cap_unpublish(server->endpoint, builder->object_id);
+			if (status == SYSCALL_STATUS_OK) dm_builder_abort(&server->state, builder);
+			else if (result == SYSCALL_STATUS_OK) result = status;
 		}
 		builder = next;
 	}
@@ -768,7 +785,7 @@ syscall_status_t dm_supervisor_remove_child(struct device_server* server, struct
 		}
 	}
 	finish_teardowns(server);
-	return SYSCALL_STATUS_OK;
+	return result;
 }
 
 bool dm_supervisor_authorize_child(struct device_server* server, const struct dm_device* parent, process_id_t caller,

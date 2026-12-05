@@ -16,6 +16,8 @@
 
 struct dm_driver_binding;
 
+typedef syscall_status_t (*dm_device_unpublish_fn)(void* context, uint64_t object_id);
+
 /* Owned length-delimited byte string used by internal immutable state. */
 struct dm_string {
 	char* data;
@@ -133,9 +135,13 @@ syscall_status_t dm_builder_append_property(
 /* Validate the completed encoding and close the active property. */
 syscall_status_t dm_builder_finish_property(struct dm_builder* builder);
 
-/* Transfer one delegated named resource into builder ownership. */
-syscall_status_t dm_builder_add_resource(
-		struct dm_builder* builder, const void* name, size_t name_size, cap_id_t capability, cap_rights_t rights);
+/* Add one complete property without retaining partial state after failure. */
+syscall_status_t dm_builder_add_property(struct dm_builder* builder, const void* name, size_t name_size,
+		enum device_property_type type, uint64_t element_count, const void* value, size_t value_size);
+
+/* Validate and transfer one delegated named resource into builder ownership. */
+syscall_status_t dm_builder_add_resource(struct dm_builder* builder, cap_id_t manager_process_cap, const void* name,
+		size_t name_size, cap_id_t capability, cap_rights_t rights);
 
 /* Check whether a builder has the minimum complete state required by commit. */
 syscall_status_t dm_builder_validate_commit(const struct dm_builder* builder);
@@ -148,6 +154,12 @@ void dm_builder_abort(struct dm_state* state, struct dm_builder* builder);
 
 /* Remove a newly committed leaf when the surrounding capability transaction fails. */
 void dm_device_rollback(struct dm_state* state, struct dm_device* device);
+
+/* Withdraw every published object in a subtree without releasing state on failure. */
+syscall_status_t dm_device_unpublish_subtree(struct dm_device* device, dm_device_unpublish_fn unpublish, void* context);
+
+/* Release one fully unpublished subtree from leaves through its root. */
+void dm_device_release_subtree(struct dm_state* state, struct dm_device* device);
 
 /* Find an immutable property by its exact lower-snake-case name. */
 const struct dm_property* dm_device_find_property(const struct dm_device* device, const void* name, size_t name_size);
