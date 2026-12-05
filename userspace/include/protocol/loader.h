@@ -74,7 +74,7 @@ struct loader_v1_load_response {
  * Start a previously loaded program.
  *
  * RUN is issued on load_cap, not on the loader service capability. Exactly
- * capc child-local capability IDs follow this structure, followed by argc
+ * capc child-local capability records follow this structure, followed by argc
  * consecutive NUL-terminated strings occupying argv_size bytes. The first
  * four capability IDs are stdin, stdout, stderr, and the working directory.
  * crt0 installs them as process state and does not expose them to main().
@@ -93,6 +93,11 @@ struct loader_v1_run_request {
 	uint32_t argv_size;
 	uint32_t capc;
 	uint32_t reserved[2];
+};
+
+struct loader_v1_capability_argument {
+	cap_id_t capability;
+	cap_rights_t rights;
 };
 
 struct loader_v1_run_response {

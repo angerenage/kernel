@@ -36,6 +36,9 @@ static size_t registry_workers_started;
 static size_t loader_calls_active;
 static size_t loader_calls_max_active;
 static bool registry_concurrency_test;
+static syscall_status_t capability_validation_status;
+static bool capability_validation_result;
+static size_t capability_validation_calls;
 
 syscall_status_t cap_unpublish(channel_id_t endpoint, uint64_t object_id) {
 	(void)endpoint;
@@ -70,6 +73,16 @@ syscall_status_t cap_valid(cap_id_t cap, bool* out_valid) {
 	(void)cap;
 	*out_valid = true;
 	return SYSCALL_STATUS_OK;
+}
+
+syscall_status_t process_validate_capability(
+		cap_id_t process_cap, cap_id_t capability, cap_rights_t rights, bool* out_valid) {
+	(void)process_cap;
+	(void)capability;
+	(void)rights;
+	capability_validation_calls++;
+	*out_valid = capability_validation_result;
+	return capability_validation_status;
 }
 
 syscall_status_t cap_call(cap_id_t cap, const void* request, size_t request_size, void* response,
@@ -180,6 +193,9 @@ static void reset_unpublish_mocks(void) {
 	loader_calls_active = 0u;
 	loader_calls_max_active = 0u;
 	registry_concurrency_test = false;
+	capability_validation_status = SYSCALL_STATUS_OK;
+	capability_validation_result = true;
+	capability_validation_calls = 0u;
 }
 
 static void* concurrent_program_load(void* argument) {
@@ -315,4 +331,23 @@ Test(loader_lifecycle, concurrent_loads_serialize_cache_resolution_and_use) {
 	cr_assert_eq(pthread_join(second, NULL), 0);
 	cr_assert_eq(loader_calls_max_active, 1u);
 	registry_concurrency_test = false;
+}
+
+Test(loader_lifecycle, startup_capabilities_require_exact_child_grants) {
+	struct loader_v1_capability_argument capabilities[] = {
+		{.capability = 70u, .rights = CAP_CALL | CAP_READ},
+		{.capability = CAP_ID_INVALID, .rights = 0u},
+	};
+
+	reset_unpublish_mocks();
+	cr_assert_eq(loader_validate_startup_capabilities(19u, capabilities, 2u), SYSCALL_STATUS_OK);
+	cr_assert_eq(capability_validation_calls, 1u);
+
+	capability_validation_result = false;
+	cr_assert_eq(loader_validate_startup_capabilities(19u, capabilities, 2u), SYSCALL_STATUS_BAD_ARGUMENT);
+	capabilities[0].capability = CAP_ID_INVALID;
+	cr_assert_eq(loader_validate_startup_capabilities(19u, capabilities, 2u), SYSCALL_STATUS_BAD_ARGUMENT);
+	capabilities[0].rights = 0u;
+	capabilities[1] = (struct loader_v1_capability_argument){.capability = 71u, .rights = 0u};
+	cr_assert_eq(loader_validate_startup_capabilities(19u, capabilities, 2u), SYSCALL_STATUS_BAD_ARGUMENT);
 }

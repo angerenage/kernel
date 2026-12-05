@@ -202,7 +202,7 @@ syscall_status_t program_run(const struct program_load_result* load, size_t argc
 		.process_cap = CAP_ID_INVALID,
 		.thread_cap = CAP_ID_INVALID,
 	};
-	cap_id_t* delegated;
+	struct loader_v1_capability_argument* delegated;
 	char* cursor;
 	size_t argv_size;
 	size_t capability_size;
@@ -232,16 +232,17 @@ syscall_status_t program_run(const struct program_load_result* load, size_t argc
 		.argv_size = (uint32_t)argv_size,
 		.capc = (uint32_t)capc,
 	};
-	delegated = (cap_id_t*)(request + 1);
-	for (size_t i = 0u; i < capc; i++) delegated[i] = CAP_ID_INVALID;
+	delegated = (struct loader_v1_capability_argument*)(request + 1);
+	for (size_t i = 0u; i < capc; i++) delegated[i] = (struct loader_v1_capability_argument){0};
 	for (size_t i = 0u; i < capc; i++) {
 		if (capv[i].capability == CAP_ID_INVALID) continue;
 		if (capv[i].rights == 0u) {
 			status = SYSCALL_STATUS_BAD_ARGUMENT;
 			goto rollback;
 		}
-		status = cap_delegate(capv[i].capability, load->process_id, capv[i].rights, &delegated[i]);
+		status = cap_delegate(capv[i].capability, load->process_id, capv[i].rights, &delegated[i].capability);
 		if (status != SYSCALL_STATUS_OK) goto rollback;
+		delegated[i].rights = capv[i].rights;
 	}
 	cursor = (char*)(delegated + capc);
 	for (size_t i = 0u; i < argc; i++) {
@@ -276,7 +277,7 @@ syscall_status_t program_run(const struct program_load_result* load, size_t argc
 
 rollback:
 	for (size_t i = 0u; i < capc; i++) {
-		if (delegated[i] != CAP_ID_INVALID) (void)cap_revoke(delegated[i], 0u);
+		if (delegated[i].capability != CAP_ID_INVALID) (void)cap_revoke(delegated[i].capability, 0u);
 	}
 	free(request);
 	return status;

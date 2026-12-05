@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <base/cap.h>
@@ -33,6 +34,7 @@ TRACE_LABEL(trace_handle_cancel, "loader/server/cancel");
 
 static channel_id_t loader_endpoint = CHANNEL_ID_INVALID;
 static cap_id_t loader_activity = CAP_ID_INVALID;
+static cap_id_t loader_self_cap = CAP_ID_INVALID;
 static struct loader_loaded_program* loaded_programs;
 static uint8_t request_buffer[CAP_MAX_REQUEST_SIZE];
 
@@ -86,6 +88,10 @@ static bool handle_load(const struct cap_request* call, const void* data) {
 			(expected_size = sizeof(request) + (uint64_t)request.name_size) != call->request_size ||
 			call->response_capacity < sizeof(response))
 		return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
+	bool file_cap_valid = false;
+	status = process_validate_capability(loader_self_cap, request.file_cap, LOADER_V1_FILE_CAP_RIGHTS, &file_cap_valid);
+	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);
+	if (!file_cap_valid) return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 
 	status = loader_prepare_program(request.file_cap, (const char*)data + sizeof(request), request.name_size, &program);
 	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);
@@ -122,6 +128,7 @@ static bool handle_run(const struct cap_request* call, struct loader_loaded_prog
 		.thread_cap = CAP_ID_INVALID,
 	};
 	cap_id_t loader_thread_cap = CAP_ID_INVALID;
+	cap_id_t* capability_ids = NULL;
 	size_t capability_size;
 	uint64_t expected_size;
 	syscall_status_t status;
@@ -130,22 +137,30 @@ static bool handle_run(const struct cap_request* call, struct loader_loaded_prog
 	if (program == NULL || program->started || !copy_request(call, data, &request, sizeof(request)))
 		return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 	if (request.reserved[0] != 0u || request.reserved[1] != 0u || request.capc < PROCESS_STARTUP_CAP_COUNT ||
-			request.capc > (CAP_MAX_REQUEST_SIZE - sizeof(request)) / sizeof(cap_id_t))
+			request.capc > (CAP_MAX_REQUEST_SIZE - sizeof(request)) / sizeof(struct loader_v1_capability_argument))
 		return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
-	capability_size = (size_t)request.capc * sizeof(cap_id_t);
+	capability_size = (size_t)request.capc * sizeof(struct loader_v1_capability_argument);
 	if (request.argv_size > CAP_MAX_REQUEST_SIZE - sizeof(request) - capability_size ||
 			(expected_size = sizeof(request) + (uint64_t)capability_size + (uint64_t)request.argv_size) !=
 					call->request_size ||
 			(request.argc == 0u) != (request.argv_size == 0u) || call->response_capacity < sizeof(response))
 		return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
+	const struct loader_v1_capability_argument* capabilities =
+			(const struct loader_v1_capability_argument*)((const uint8_t*)data + sizeof(request));
+	status = loader_validate_startup_capabilities(program->process_cap, capabilities, request.capc);
+	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);
+	capability_ids = malloc((size_t)request.capc * sizeof(*capability_ids));
+	if (capability_ids == NULL) return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_FAILED);
+	for (size_t i = 0u; i < request.capc; i++) capability_ids[i] = capabilities[i].capability;
 
 	status = loader_start_program(program,
 			request.argc,
 			request.argv_size == 0u ? NULL : (const uint8_t*)data + sizeof(request) + capability_size,
 			request.argv_size,
 			request.capc,
-			request.capc == 0u ? NULL : (const cap_id_t*)((const uint8_t*)data + sizeof(request)),
+			capability_ids,
 			&loader_thread_cap);
+	free(capability_ids);
 	if (status != SYSCALL_STATUS_OK) {
 		if (program->started) {
 			(void)loader_unpublish_terminal(loader_endpoint, program);
@@ -232,24 +247,39 @@ static bool advertise_loader(void) {
 		.major = LOADER_PROTOCOL_VERSION_MAJOR,
 		.service = LOADER_SERVICE_NAME,
 	};
-	struct self_info self;
+	struct self_info self = {
+		.self_cap = CAP_ID_INVALID,
+		.address_space_cap = CAP_ID_INVALID,
+		.main_thread_cap = CAP_ID_INVALID,
+	};
 	struct registry_call_result result;
 	cap_id_t service_cap = CAP_ID_INVALID;
 	syscall_status_t status;
 
 	status = process_self_info(&self);
-	if (status != SYSCALL_STATUS_OK || self.pid == PROCESS_PID_INVALID) return false;
+	if (status != SYSCALL_STATUS_OK || self.pid == PROCESS_PID_INVALID) goto cleanup;
 	status = channel_create(&loader_endpoint, &loader_activity);
-	if (status != SYSCALL_STATUS_OK) return false;
+	if (status != SYSCALL_STATUS_OK) goto cleanup;
 	status = cap_publish(loader_endpoint,
 			LOADER_SERVICE_OBJECT_ID,
 			self.pid,
 			CAP_CALL | CAP_DELEGATE | CAP_DELEGATE_PEER,
 			&service_cap);
-	if (status != SYSCALL_STATUS_OK) return false;
+	if (status != SYSCALL_STATUS_OK) goto cleanup;
 	result = registry_advertise(&selector, LOADER_PROTOCOL_VERSION_MINOR, service_cap, LOADER_V1_SERVICE_CAP_RIGHTS);
-	if (result.status == REGISTRY_STATUS_OK && result.transport_status == SYSCALL_STATUS_OK) return true;
-	(void)cap_drop(service_cap);
+	if (result.status == REGISTRY_STATUS_OK && result.transport_status == SYSCALL_STATUS_OK) {
+		loader_self_cap = self.self_cap;
+		self.self_cap = CAP_ID_INVALID;
+	}
+	else {
+		(void)cap_drop(service_cap);
+	}
+
+cleanup:
+	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
+	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
+	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (loader_self_cap != CAP_ID_INVALID) return true;
 	return false;
 }
 
