@@ -328,6 +328,16 @@ static syscall_result_t process_handler(const struct cap_request* req) {
 	return result;
 }
 
+static void process_object_event(struct cap_object* object, enum cap_object_event event) {
+	struct process* process;
+
+	if (object == NULL || event != CAP_OBJECT_EVENT_ZERO_GRANTS) return;
+	process = process_acquire((process_id_t)object->object_id);
+	if (process == NULL) return;
+	if (process_get_state(process) == PROCESS_STATE_NEW) (void)process_destroy(process);
+	process_release(process);
+}
+
 cap_id_t kernel_process_grant(struct process* target, process_id_t recipient, cap_rights_t rights) {
 	struct cap_object* object;
 	cap_object_id_t object_id;
@@ -339,7 +349,8 @@ cap_id_t kernel_process_grant(struct process* target, process_id_t recipient, ca
 	if (object_id != CAP_OBJECT_ID_INVALID) {
 		object = cap_object_acquire(object_id);
 		if (object == NULL) {
-			object_id = cap_object_create_kernel((uint64_t)process_pid(target), process_handler, &object_created);
+			object_id = cap_object_create_kernel_lifecycle(
+					(uint64_t)process_pid(target), process_handler, NULL, NULL, process_object_event, &object_created);
 			if (object_id == CAP_OBJECT_ID_INVALID) return CAP_ID_INVALID;
 			process_set_cap_object_id(target, object_id);
 		}
@@ -348,7 +359,8 @@ cap_id_t kernel_process_grant(struct process* target, process_id_t recipient, ca
 		}
 	}
 	else {
-		object_id = cap_object_create_kernel((uint64_t)process_pid(target), process_handler, &object_created);
+		object_id = cap_object_create_kernel_lifecycle(
+				(uint64_t)process_pid(target), process_handler, NULL, NULL, process_object_event, &object_created);
 		if (object_id == CAP_OBJECT_ID_INVALID) return CAP_ID_INVALID;
 		process_set_cap_object_id(target, object_id);
 	}
