@@ -31,6 +31,7 @@ struct device_server {
 	bool root_transaction_finished;
 	bool root_transaction_committed;
 	bool service_advertised;
+	bool fatal_error;
 	process_id_t pid;
 	uint64_t catalog_generation;
 	struct dm_state state;

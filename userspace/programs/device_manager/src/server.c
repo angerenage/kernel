@@ -581,8 +581,8 @@ void device_server_handle_event(struct device_server* server, const struct chann
 				printf("device-manager: firmware root transaction rollback failed: %u\n", (unsigned)abort_status);
 				return;
 			}
-			printf("device-manager: parser failed, discarded firmware root transaction\n");
-			dm_supervisor_reconcile(server);
+			printf("device-manager: parser failed, discarded firmware root transaction and stopping manager\n");
+			server->fatal_error = true;
 			return;
 		}
 		for (const struct dm_device* device = server->state.devices; device != NULL; device = device->next)
@@ -740,6 +740,7 @@ int device_server_run(struct device_server* server) {
 			if (received && !device_server_dispatch(server, &call, request_buffer))
 				printf("device-manager: channel reply failed\n");
 		} while (received);
+		if (server->fatal_error) return 1;
 		do {
 			struct channel_event event;
 			received = false;
@@ -747,6 +748,7 @@ int device_server_run(struct device_server* server) {
 			if (status != SYSCALL_STATUS_OK) return 1;
 			if (received) device_server_handle_event(server, &event);
 		} while (received);
+		if (server->fatal_error) return 1;
 		struct signal_message activity;
 		status = signal_wait(server->activity, &activity);
 		if (status != SYSCALL_STATUS_OK) return 1;

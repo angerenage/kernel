@@ -29,6 +29,9 @@
 #define DM_DRIVER_RESTART_LIMIT 5u
 #define DM_DRIVER_RESTART_BASE_MS 250u
 #define DM_DRIVER_RESTART_MAX_MS 4000u
+#define DM_SUPERVISOR_NOTIFY_ATTEMPTS 4u
+#define DM_DRIVER_KILL_ATTEMPTS 3u
+#define DM_SUPERVISOR_RETRY_DELAY_MS 10u
 #define DM_ERROR_PREFIX "\x1b[31mdevice-manager:\x1b[0m "
 
 #define DM_SUPERVISOR_CONTROL_OBJECT_ID (DEVICE_INTERNAL_OBJECT_BASE + 0u)
@@ -52,12 +55,14 @@ struct dm_supervisor_request {
 struct dm_monitor_argument {
 	cap_id_t process_cap;
 	cap_id_t control_cap;
+	cap_id_t manager_cap;
 	uint64_t device_id;
 	uint64_t generation;
 };
 
 struct dm_retry_argument {
 	cap_id_t control_cap;
+	cap_id_t manager_cap;
 	uint64_t device_id;
 	uint64_t generation;
 	size_t delay_ms;
@@ -177,6 +182,18 @@ static syscall_status_t open_executable(struct dm_driver* driver) {
 	return SYSCALL_STATUS_OK;
 }
 
+static bool send_supervisor_request(
+		cap_id_t control_cap, cap_id_t manager_cap, const struct dm_supervisor_request* request) {
+	for (unsigned int attempt = 0u; attempt < DM_SUPERVISOR_NOTIFY_ATTEMPTS; attempt++) {
+		syscall_status_t status = cap_call(control_cap, request, sizeof(*request), NULL, 0u, NULL);
+		if (status == SYSCALL_STATUS_OK) return true;
+		if (attempt + 1u < DM_SUPERVISOR_NOTIFY_ATTEMPTS) (void)sleep_ms(DM_SUPERVISOR_RETRY_DELAY_MS);
+	}
+	printf(DM_ERROR_PREFIX "private supervisor notification failed after %u attempts\n", DM_SUPERVISOR_NOTIFY_ATTEMPTS);
+	if (manager_cap != CAP_ID_INVALID) (void)process_kill(manager_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+	return false;
+}
+
 static void monitor_process(void* opaque) {
 	const struct dm_monitor_argument* argument = opaque;
 	struct dm_supervisor_request request = {
@@ -187,8 +204,7 @@ static void monitor_process(void* opaque) {
 	uintptr_t exit_code = 0u;
 	request.wait_status = process_wait(argument->process_cap, &exit_code);
 	request.exit_code = exit_code;
-	thread_exit(
-			cap_call(argument->control_cap, &request, sizeof(request), NULL, 0u, NULL) == SYSCALL_STATUS_OK ? 0u : 1u);
+	thread_exit(send_supervisor_request(argument->control_cap, argument->manager_cap, &request) ? 0u : 1u);
 }
 
 static void retry_process(void* opaque) {
@@ -199,8 +215,7 @@ static void retry_process(void* opaque) {
 		.generation = argument->generation,
 	};
 	(void)sleep_ms(argument->delay_ms);
-	thread_exit(
-			cap_call(argument->control_cap, &request, sizeof(request), NULL, 0u, NULL) == SYSCALL_STATUS_OK ? 0u : 1u);
+	thread_exit(send_supervisor_request(argument->control_cap, argument->manager_cap, &request) ? 0u : 1u);
 }
 
 static bool spawn_worker(
@@ -220,6 +235,16 @@ static bool spawn_worker(
 	return status == SYSCALL_STATUS_OK;
 }
 
+static syscall_status_t kill_process_bounded(cap_id_t process_cap, uintptr_t exit_code) {
+	syscall_status_t status = SYSCALL_STATUS_BAD_ARGUMENT;
+	for (unsigned int attempt = 0u; attempt < DM_DRIVER_KILL_ATTEMPTS; attempt++) {
+		status = process_kill(process_cap, exit_code);
+		if (status == SYSCALL_STATUS_OK) return status;
+		if (attempt + 1u < DM_DRIVER_KILL_ATTEMPTS) (void)sleep_ms(DM_SUPERVISOR_RETRY_DELAY_MS);
+	}
+	return status;
+}
+
 static void binding_schedule_retry(struct device_server* server, struct dm_driver_binding* binding) {
 	if (binding->restart_count >= DM_DRIVER_RESTART_LIMIT) {
 		binding->state = DM_DRIVER_WAITING_FOR_FALLBACK;
@@ -236,6 +261,7 @@ static void binding_schedule_retry(struct device_server* server, struct dm_drive
 	binding->state = DM_DRIVER_BACKOFF;
 	const struct dm_retry_argument argument = {
 		.control_cap = server->supervisor.control_cap,
+		.manager_cap = server->supervisor.self_cap,
 		.device_id = binding->device->id,
 		.generation = binding->generation,
 		.delay_ms = delay,
@@ -247,6 +273,8 @@ static void binding_schedule_retry(struct device_server* server, struct dm_drive
 			(unsigned long long)delay);
 	if (!spawn_worker(server, (uintptr_t)retry_process, &argument, sizeof(argument), "dm/driver-retry")) {
 		binding->state = DM_DRIVER_QUARANTINED;
+		binding->quarantine_reason = DM_DRIVER_QUARANTINE_LAUNCH;
+		binding->quarantine_resume_state = DM_DRIVER_UNBOUND;
 		printf(DM_ERROR_PREFIX "unable to schedule restart for %.*s\n",
 				(int)binding->driver->name.size,
 				binding->driver->name.data);
@@ -323,6 +351,8 @@ static void binding_launch(struct device_server* server, struct dm_driver_bindin
 	if (status != SYSCALL_STATUS_OK) goto failed;
 	loaded.load_cap = CAP_ID_INVALID;
 	binding->process_cap = running.process_cap;
+	status = process_set_guardian(binding->process_cap);
+	if (status != SYSCALL_STATUS_OK) goto running_failed;
 	if (cap_drop(running.thread_cap) != SYSCALL_STATUS_OK) {
 		status = SYSCALL_STATUS_FAILED;
 		goto running_failed;
@@ -331,6 +361,7 @@ static void binding_launch(struct device_server* server, struct dm_driver_bindin
 	const struct dm_monitor_argument monitor = {
 		.process_cap = binding->process_cap,
 		.control_cap = server->supervisor.control_cap,
+		.manager_cap = server->supervisor.self_cap,
 		.device_id = binding->device->id,
 		.generation = binding->generation,
 	};
@@ -347,8 +378,18 @@ static void binding_launch(struct device_server* server, struct dm_driver_bindin
 	return;
 
 running_failed:
-	(void)process_kill(binding->process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
-	(void)process_wait(binding->process_cap, NULL);
+	{
+		syscall_status_t failure_status = status;
+		syscall_status_t cleanup_status =
+				kill_process_bounded(binding->process_cap, PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
+		if (cleanup_status == SYSCALL_STATUS_OK) cleanup_status = process_wait(binding->process_cap, NULL);
+		if (cleanup_status != SYSCALL_STATUS_OK)
+			printf(DM_ERROR_PREFIX "failed to terminate incomplete driver on device %llu: %u\n",
+					(unsigned long long)binding->device->id,
+					(unsigned)cleanup_status);
+		if (cleanup_status != SYSCALL_STATUS_OK) server->fatal_error = true;
+		status = failure_status;
+	}
 	binding->process_cap = CAP_ID_INVALID;
 failed:
 	if (running.thread_cap != CAP_ID_INVALID) (void)cap_drop(running.thread_cap);
@@ -360,6 +401,11 @@ failed:
 			binding->driver->name.data,
 			(unsigned long long)binding->device->id,
 			(unsigned)status);
+	if (server->fatal_error) {
+		binding->state = DM_DRIVER_QUARANTINED;
+		binding->quarantine_reason = DM_DRIVER_QUARANTINE_TEARDOWN;
+		return;
+	}
 	binding_schedule_retry(server, binding);
 }
 
@@ -367,6 +413,8 @@ static void binding_try_fallback(struct device_server* server, struct dm_driver_
 	for (;;) {
 		if (!binding_reject_driver(binding)) {
 			binding->state = DM_DRIVER_QUARANTINED;
+			binding->quarantine_reason = DM_DRIVER_QUARANTINE_LAUNCH;
+			binding->quarantine_resume_state = DM_DRIVER_UNBOUND;
 			printf("device-manager: unable to record rejected driver for device %llu\n",
 					(unsigned long long)binding->device->id);
 			return;
@@ -439,8 +487,14 @@ static void stop_descendant_bindings(
 		if (!in_generation_subtree(binding->device, owner, generation)) continue;
 		if (binding->state == DM_DRIVER_RUNNING || binding->state == DM_DRIVER_STARTING) {
 			binding->state = DM_DRIVER_STOPPING;
-			if (binding->process_cap != CAP_ID_INVALID)
-				(void)process_kill(binding->process_cap, PROCESS_EXIT_SYSTEM_UNKNOWN);
+			if (binding->process_cap != CAP_ID_INVALID) {
+				syscall_status_t status = kill_process_bounded(binding->process_cap, PROCESS_EXIT_SYSTEM_UNKNOWN);
+				if (status != SYSCALL_STATUS_OK)
+					printf(DM_ERROR_PREFIX "failed to stop descendant driver on device %llu: %u\n",
+							(unsigned long long)binding->device->id,
+							(unsigned)status);
+				if (status != SYSCALL_STATUS_OK) server->fatal_error = true;
+			}
 		}
 		else {
 			binding->generation++;
@@ -545,7 +599,9 @@ static void finish_teardowns(struct device_server* server) {
 		bool fallback = owner->state == DM_DRIVER_WAITING_FOR_FALLBACK;
 		syscall_status_t status = remove_generation_devices(server, owner, owner->generation);
 		if (status != SYSCALL_STATUS_OK) {
+			owner->quarantine_resume_state = owner->state;
 			owner->state = DM_DRIVER_QUARANTINED;
+			owner->quarantine_reason = DM_DRIVER_QUARANTINE_TEARDOWN;
 			printf(DM_ERROR_PREFIX "unable to remove devices from generation %llu on device %llu: %u\n",
 					(unsigned long long)owner->generation,
 					(unsigned long long)owner->device->id,
@@ -687,6 +743,15 @@ fail:
 
 void dm_supervisor_deinit(struct device_server* server) {
 	if (server == NULL) return;
+	for (struct dm_driver_binding* binding = server->supervisor.bindings; binding != NULL; binding = binding->next) {
+		if (binding->process_cap == CAP_ID_INVALID) continue;
+		syscall_status_t status = kill_process_bounded(binding->process_cap, PROCESS_EXIT_SYSTEM_UNKNOWN);
+		if (status == SYSCALL_STATUS_OK) status = process_wait(binding->process_cap, NULL);
+		if (status != SYSCALL_STATUS_OK)
+			printf(DM_ERROR_PREFIX "driver shutdown failed for device %llu: %u\n",
+					(unsigned long long)binding->device->id,
+					(unsigned)status);
+	}
 	if (server->endpoint != CHANNEL_ID_INVALID) {
 		(void)cap_unpublish(server->endpoint, DM_SUPERVISOR_STDERR_OBJECT_ID);
 		(void)cap_unpublish(server->endpoint, DM_SUPERVISOR_STDOUT_OBJECT_ID);
@@ -694,8 +759,6 @@ void dm_supervisor_deinit(struct device_server* server) {
 	}
 	while (server->supervisor.bindings != NULL) {
 		struct dm_driver_binding* next = server->supervisor.bindings->next;
-		if (server->supervisor.bindings->process_cap != CAP_ID_INVALID)
-			(void)process_kill(server->supervisor.bindings->process_cap, PROCESS_EXIT_SYSTEM_UNKNOWN);
 		free_binding(server->supervisor.bindings);
 		server->supervisor.bindings = next;
 	}
@@ -741,13 +804,24 @@ void dm_supervisor_reconcile(struct device_server* server) {
 
 void dm_supervisor_catalog_updated(struct device_server* server) {
 	if (server == NULL) return;
+	bool retry_teardown = false;
 	for (struct dm_driver_binding* binding = server->supervisor.bindings; binding != NULL; binding = binding->next) {
-		if (binding->state != DM_DRIVER_UNSUPPORTED) continue;
-		struct dm_driver* driver = match_driver(server, binding->device, binding);
+		if (binding->state == DM_DRIVER_QUARANTINED && binding->quarantine_reason == DM_DRIVER_QUARANTINE_TEARDOWN) {
+			binding->state = binding->quarantine_resume_state;
+			binding->quarantine_reason = DM_DRIVER_QUARANTINE_NONE;
+			retry_teardown = true;
+			continue;
+		}
+		if (binding->state != DM_DRIVER_UNSUPPORTED && binding->state != DM_DRIVER_QUARANTINED) continue;
+		free(binding->rejected_drivers);
+		binding->rejected_drivers = NULL;
+		binding->rejected_count = 0u;
+		struct dm_driver* driver = match_driver(server, binding->device, NULL);
 		if (driver == NULL) continue;
 		binding->driver = driver;
 		binding->restart_count = 0u;
 		binding->state = DM_DRIVER_UNBOUND;
+		binding->quarantine_reason = DM_DRIVER_QUARANTINE_NONE;
 		free(binding->stdout_log.data);
 		free(binding->stderr_log.data);
 		binding->stdout_log = (struct dm_driver_log){0};
@@ -755,6 +829,7 @@ void dm_supervisor_catalog_updated(struct device_server* server) {
 		binding_launch(server, binding);
 		if (binding->state == DM_DRIVER_WAITING_FOR_FALLBACK) finish_teardowns(server);
 	}
+	if (retry_teardown) finish_teardowns(server);
 	dm_supervisor_reconcile(server);
 }
 
@@ -776,8 +851,11 @@ syscall_status_t dm_supervisor_remove_child(struct device_server* server, struct
 		if (!in_device_subtree(binding->device, child)) continue;
 		if (binding->state == DM_DRIVER_RUNNING || binding->state == DM_DRIVER_STARTING) {
 			binding->state = DM_DRIVER_STOPPING;
-			if (binding->process_cap != CAP_ID_INVALID)
-				(void)process_kill(binding->process_cap, PROCESS_EXIT_SYSTEM_UNKNOWN);
+			if (binding->process_cap != CAP_ID_INVALID) {
+				syscall_status_t status = kill_process_bounded(binding->process_cap, PROCESS_EXIT_SYSTEM_UNKNOWN);
+				if (status != SYSCALL_STATUS_OK && result == SYSCALL_STATUS_OK) result = status;
+				if (status != SYSCALL_STATUS_OK) server->fatal_error = true;
+			}
 		}
 		else if (binding->state != DM_DRIVER_STOPPING) {
 			binding->generation++;

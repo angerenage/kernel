@@ -27,6 +27,12 @@ enum dm_driver_binding_state {
 	DM_DRIVER_QUARANTINED,
 };
 
+enum dm_driver_quarantine_reason {
+	DM_DRIVER_QUARANTINE_NONE = 0u,
+	DM_DRIVER_QUARANTINE_LAUNCH,
+	DM_DRIVER_QUARANTINE_TEARDOWN,
+};
+
 /* Bounded tail of bytes written by one driver to one standard stream. */
 struct dm_driver_log {
 	uint8_t* data;
@@ -44,6 +50,8 @@ struct dm_driver_binding {
 	cap_id_t process_cap;
 	syscall_status_t last_wait_status;
 	uintptr_t last_exit_code;
+	enum dm_driver_quarantine_reason quarantine_reason;
+	enum dm_driver_binding_state quarantine_resume_state;
 	struct dm_driver** rejected_drivers;
 	size_t rejected_count;
 	struct dm_driver_log stdout_log;
