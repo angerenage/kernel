@@ -38,6 +38,24 @@ static syscall_result_t process_info_handler(const struct cap_request* req, stru
 	return cap_kernel_write_response(req, &response, sizeof(response));
 }
 
+static syscall_result_t process_validate_capability_handler(const struct cap_request* req, struct process* target) {
+	struct process_validate_capability_request request;
+	struct process_validate_capability_response response = {0};
+	struct capability* capability;
+
+	if (req->request == NULL || req->request_size < sizeof(request) || !cap_kernel_response_fits(req, sizeof(response)))
+		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
+	memcpy(&request, req->request, sizeof(request));
+	if (request.capability == CAP_ID_INVALID) return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
+	capability = cap_acquire(request.capability);
+	if (capability != NULL) {
+		response.valid = capability->target == process_pid(target) && cap_is_valid(capability) == CAP_OK &&
+		                 cap_rights(capability) == request.rights;
+		cap_release(capability);
+	}
+	return cap_kernel_write_response(req, &response, sizeof(response));
+}
+
 static syscall_result_t process_copy_thread_arg(
 		const struct cap_request* req, const void* arg_data, size_t arg_size, void** out_arg) {
 	struct process* caller;
@@ -273,6 +291,7 @@ static syscall_result_t process_handler(const struct cap_request* req) {
 
 	switch (op) {
 	case PROCESS_OP_INFO:
+	case PROCESS_OP_VALIDATE_CAPABILITY:
 		required_rights = CAP_READ;
 		break;
 	case PROCESS_OP_WAIT:
@@ -302,6 +321,9 @@ static syscall_result_t process_handler(const struct cap_request* req) {
 	switch (op) {
 	case PROCESS_OP_INFO:
 		result = process_info_handler(req, process);
+		break;
+	case PROCESS_OP_VALIDATE_CAPABILITY:
+		result = process_validate_capability_handler(req, process);
 		break;
 	case PROCESS_OP_WAIT:
 		result = process_wait_handler(req, process);

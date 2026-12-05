@@ -94,6 +94,26 @@ syscall_status_t process_get_info(cap_id_t cap, struct process_info_response* ou
 	return SYSCALL_STATUS_OK;
 }
 
+syscall_status_t process_validate_capability(cap_id_t cap, cap_id_t capability, cap_rights_t rights, bool* out_valid) {
+	const struct process_validate_capability_request request = {
+		.header = {.op = PROCESS_OP_VALIDATE_CAPABILITY},
+		.capability = capability,
+		.rights = rights,
+	};
+	struct process_validate_capability_response response;
+	syscall_result_t result;
+
+	if (cap == CAP_ID_INVALID || capability == CAP_ID_INVALID || out_valid == NULL) return SYSCALL_STATUS_BAD_ARGUMENT;
+	*out_valid = false;
+	result = cap_call_syscall(cap, &request, sizeof(request), &response, sizeof(response));
+	RUNTIME_DIAGNOSTIC_OPERATION_RESULT(PROCESS_OP_VALIDATE_CAPABILITY, result);
+	if (result.status != SYSCALL_STATUS_OK) return result.status;
+	if (result.value != sizeof(response) || response.reserved != 0u || response.valid > 1u)
+		return SYSCALL_STATUS_FAILED;
+	*out_valid = response.valid != 0u;
+	return SYSCALL_STATUS_OK;
+}
+
 syscall_status_t process_run(
 		cap_id_t cap, uintptr_t entry, const void* arg_data, size_t arg_size, cap_id_t* out_thread_cap) {
 	struct process_run_request request;

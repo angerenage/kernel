@@ -46,3 +46,63 @@ Test(kernel_capability_process, last_control_grant_does_not_reclaim_running_proc
 	cr_assert(process_destroy(running));
 	kernel_capability_test_end(&ctx);
 }
+
+Test(kernel_capability_process, validates_exact_capability_target_and_rights) {
+	struct kernel_capability_test_context ctx;
+	struct process* other = NULL;
+	struct cap_object* object;
+	cap_object_id_t object_id;
+	cap_id_t process_cap;
+	cap_id_t matching;
+	cap_id_t foreign;
+	const struct process_validate_capability_request request_template = {
+		.header = {.op = PROCESS_OP_VALIDATE_CAPABILITY},
+	};
+	struct process_validate_capability_request request;
+	struct process_validate_capability_response response;
+	syscall_result_t result;
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/process-validate");
+	process_cap = kernel_process_grant(ctx.process, process_pid(ctx.process), CAP_CALL | CAP_READ);
+	cr_assert_neq(process_cap, CAP_ID_INVALID);
+	object_id = cap_object_create(0x700u, NULL, NULL);
+	cr_assert_neq(object_id, CAP_OBJECT_ID_INVALID);
+	object = cap_object_acquire(object_id);
+	cr_assert_not_null(object);
+	matching = cap_create(object_id, process_pid(ctx.process), CAP_CALL | CAP_READ, NULL);
+	cr_assert_neq(matching, CAP_ID_INVALID);
+	cr_assert_eq(process_create(&other, "other"), PROCESS_OK);
+	foreign = cap_create(object_id, process_pid(other), CAP_CALL | CAP_READ, NULL);
+	cr_assert_neq(foreign, CAP_ID_INVALID);
+
+	request = request_template;
+	request.capability = matching;
+	request.rights = CAP_CALL | CAP_READ;
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), &response, sizeof(response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(response.valid, 1u);
+	cr_assert_eq(response.reserved, 0u);
+
+	request.rights = CAP_CALL;
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), &response, sizeof(response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(response.valid, 0u);
+	request.capability = foreign;
+	request.rights = CAP_CALL | CAP_READ;
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), &response, sizeof(response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(response.valid, 0u);
+
+	cr_assert(cap_destroy_by_id(matching));
+	request.capability = matching;
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), &response, sizeof(response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(response.valid, 0u);
+
+	cr_assert(cap_destroy_by_id(foreign));
+	cr_assert(process_destroy(other));
+	cr_assert(cap_destroy_by_id(process_cap));
+	cr_assert(cap_object_destroy(object));
+	cap_object_release(object);
+	kernel_capability_test_end(&ctx);
+}

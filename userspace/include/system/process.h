@@ -16,6 +16,9 @@ syscall_status_t process_self_info(struct self_info* out_info);
 /* Read info about a process through its capability. */
 syscall_status_t process_get_info(cap_id_t cap, struct process_info_response* out_info);
 
+/* Report whether capability is live, targets cap's process, and has exactly rights. */
+syscall_status_t process_validate_capability(cap_id_t cap, cap_id_t capability, cap_rights_t rights, bool* out_valid);
+
 /* Copy an argument onto the new main thread's stack and start it. */
 syscall_status_t process_run(
 		cap_id_t cap, uintptr_t entry, const void* arg_data, size_t arg_size, cap_id_t* out_thread_cap);

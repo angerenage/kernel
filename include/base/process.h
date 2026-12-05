@@ -115,6 +115,7 @@ enum process_op {
 	PROCESS_OP_DETACH = 3,
 	PROCESS_OP_KILL = 4,
 	PROCESS_OP_SPAWN_THREAD = 5,
+	PROCESS_OP_VALIDATE_CAPABILITY = 6,
 };
 
 /* Common header for all process capability requests. */
@@ -125,6 +126,18 @@ struct process_request_header {
 /* Request to get process identity information. */
 struct process_info_request {
 	struct process_request_header header;
+};
+
+/* Request exact validation of one capability targeted at this process. */
+struct process_validate_capability_request {
+	struct process_request_header header;
+	cap_id_t capability;
+	cap_rights_t rights;
+};
+
+struct process_validate_capability_response {
+	uint32_t valid;
+	uint32_t reserved;
 };
 
 /* Request to wait for process termination. */
