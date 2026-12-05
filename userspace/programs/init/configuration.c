@@ -133,7 +133,7 @@ static enum init_configuration_status parse_mounts(
 		if (strcmp(mount->mount_point, "/") == 0) root_selected = true;
 		if (strcmp(mount->mount_point, "/boot") == 0) boot_selected = true;
 	}
-	return root_selected && boot_selected ? INIT_CONFIGURATION_INVALID : INIT_CONFIGURATION_OK;
+	return root_selected && !boot_selected ? INIT_CONFIGURATION_OK : INIT_CONFIGURATION_INVALID;
 }
 
 static enum init_configuration_status parse_document(
@@ -168,7 +168,7 @@ static enum init_configuration_status parse_document(
 		}
 		else return INIT_CONFIGURATION_INVALID;
 	}
-	return have_version && have_text_input ? INIT_CONFIGURATION_OK : INIT_CONFIGURATION_INVALID;
+	return have_version && have_text_input && have_mounts ? INIT_CONFIGURATION_OK : INIT_CONFIGURATION_INVALID;
 }
 
 static enum init_configuration_status parser_failure(const yaml_parser_t* parser) {
