@@ -265,36 +265,19 @@ syscall_status_t block_write(const struct block_device* device, struct block_buf
 	if (!byte_range_valid(device, source, source_offset, scratch, byte_offset, byte_count))
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	if ((device->flags & BLOCK_DEVICE_WRITABLE) == 0u) return SYSCALL_STATUS_DENIED;
-	uint32_t block_size = device->block_size;
-	uint32_t leading = (uint32_t)(byte_offset % block_size);
-	uint8_t* input = source->address + source_offset;
-	if (leading != 0u) {
-		uint32_t chunk = byte_count < block_size - leading ? byte_count : block_size - leading;
-		syscall_status_t status = transfer_blocks(device, scratch, 0u, byte_offset / block_size, 1u, BLOCK_OP_READ);
-		if (status != SYSCALL_STATUS_OK) return status;
-		memcpy(scratch->address + leading, input, chunk);
-		status = transfer_blocks(device, scratch, 0u, byte_offset / block_size, 1u, BLOCK_OP_WRITE);
-		if (status != SYSCALL_STATUS_OK) return status;
-		byte_offset += chunk;
-		input += chunk;
-		byte_count -= chunk;
-	}
-	while (byte_count >= block_size) {
-		uint32_t blocks = byte_count / block_size;
-		if (blocks > device->max_transfer_blocks) blocks = device->max_transfer_blocks;
-		syscall_status_t status = transfer_blocks(
-				device, source, (uint32_t)(input - source->address), byte_offset / block_size, blocks, BLOCK_OP_WRITE);
-		if (status != SYSCALL_STATUS_OK) return status;
-		uint32_t chunk = blocks * block_size;
-		byte_offset += chunk;
-		input += chunk;
-		byte_count -= chunk;
-	}
-	if (byte_count == 0u) return SYSCALL_STATUS_OK;
-	syscall_status_t status = transfer_blocks(device, scratch, 0u, byte_offset / block_size, 1u, BLOCK_OP_READ);
+	if (source->id == 0u || scratch->id == 0u || source->id == scratch->id) return SYSCALL_STATUS_BAD_ARGUMENT;
+	const struct block_write_bytes_request request = {
+		.header = {.op = BLOCK_OP_WRITE_BYTES},
+		.source_offset = source_offset,
+		.source_buffer_id = source->id,
+		.scratch_buffer_id = scratch->id,
+		.byte_offset = byte_offset,
+		.byte_count = byte_count,
+	};
+	size_t response_size;
+	syscall_status_t status = cap_call(device->session_cap, &request, sizeof(request), NULL, 0u, &response_size);
 	if (status != SYSCALL_STATUS_OK) return status;
-	memcpy(scratch->address, input, byte_count);
-	return transfer_blocks(device, scratch, 0u, byte_offset / block_size, 1u, BLOCK_OP_WRITE);
+	return response_size == 0u ? SYSCALL_STATUS_OK : SYSCALL_STATUS_FAILED;
 }
 
 syscall_status_t block_flush(const struct block_device* device) {

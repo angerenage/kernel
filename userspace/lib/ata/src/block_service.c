@@ -386,6 +386,61 @@ static bool dispatch_transfer(struct ata_block_service* service, struct ata_bloc
 	return reply(call, NULL, 0u, SYSCALL_STATUS_OK);
 }
 
+static bool dispatch_write_bytes(struct ata_block_service* service, struct ata_block_session* session,
+		const struct cap_request* call, const void* data) {
+	struct block_write_bytes_request request;
+	if ((call->rights & CAP_WRITE) == 0u) return reply(call, NULL, 0u, SYSCALL_STATUS_DENIED);
+	if (call->request_size != sizeof(request)) return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
+	memcpy(&request, data, sizeof(request));
+	struct ata_block_buffer* source = find_buffer(session, request.source_buffer_id);
+	struct ata_block_buffer* scratch = find_buffer(session, request.scratch_buffer_id);
+	uint32_t block_size = service->info->block_size;
+	if (request.reserved != 0u || request.byte_count == 0u || source == NULL || scratch == NULL || source == scratch ||
+			service->backend->write == NULL || session->block_count > UINT64_MAX / block_size ||
+			request.source_offset > source->sata.size ||
+			request.byte_count > source->sata.size - request.source_offset || scratch->sata.size < block_size)
+		return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
+	uint64_t capacity = session->block_count * block_size;
+	if (request.byte_offset >= capacity || request.byte_count > capacity - request.byte_offset)
+		return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
+	uint64_t byte_offset = request.byte_offset;
+	uint32_t remaining = request.byte_count;
+	uint32_t source_offset = request.source_offset;
+	uint32_t leading = (uint32_t)(byte_offset % block_size);
+	if (leading != 0u) {
+		uint32_t chunk = remaining < block_size - leading ? remaining : block_size - leading;
+		uint64_t block = session->block_offset + byte_offset / block_size;
+		if (!service->backend->read(service->backend->context, &scratch->sata, 0u, block, 1u))
+			return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+		memcpy(scratch->sata.address + leading, source->sata.address + source_offset, chunk);
+		if (!service->backend->write(service->backend->context, &scratch->sata, 0u, block, 1u))
+			return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+		byte_offset += chunk;
+		source_offset += chunk;
+		remaining -= chunk;
+	}
+	while (remaining >= block_size) {
+		uint32_t blocks = remaining / block_size;
+		if (blocks > max_transfer_blocks(service)) blocks = max_transfer_blocks(service);
+		uint64_t block = session->block_offset + byte_offset / block_size;
+		if (!service->backend->write(service->backend->context, &source->sata, source_offset, block, blocks))
+			return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+		uint32_t chunk = blocks * block_size;
+		byte_offset += chunk;
+		source_offset += chunk;
+		remaining -= chunk;
+	}
+	if (remaining != 0u) {
+		uint64_t block = session->block_offset + byte_offset / block_size;
+		if (!service->backend->read(service->backend->context, &scratch->sata, 0u, block, 1u))
+			return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+		memcpy(scratch->sata.address, source->sata.address + source_offset, remaining);
+		if (!service->backend->write(service->backend->context, &scratch->sata, 0u, block, 1u))
+			return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+	}
+	return reply(call, NULL, 0u, SYSCALL_STATUS_OK);
+}
+
 static bool dispatch_flush(struct ata_block_service* service, const struct cap_request* call) {
 	if ((call->rights & CAP_WRITE) == 0u) return reply(call, NULL, 0u, SYSCALL_STATUS_DENIED);
 	if (call->request_size != sizeof(struct block_flush_request))
@@ -432,6 +487,8 @@ static bool dispatch(struct ata_block_service* service, const struct cap_request
 		return dispatch_transfer(service, session, call, data, false);
 	case BLOCK_OP_WRITE:
 		return dispatch_transfer(service, session, call, data, true);
+	case BLOCK_OP_WRITE_BYTES:
+		return dispatch_write_bytes(service, session, call, data);
 	case BLOCK_OP_FLUSH:
 		return dispatch_flush(service, call);
 	case BLOCK_OP_RELEASE_BUFFER:

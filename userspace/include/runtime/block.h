@@ -22,6 +22,7 @@ enum block_op {
 	BLOCK_OP_ALLOCATE_BUFFER,
 	BLOCK_OP_READ,
 	BLOCK_OP_WRITE,
+	BLOCK_OP_WRITE_BYTES,
 	BLOCK_OP_FLUSH,
 	BLOCK_OP_RELEASE_BUFFER,
 };
@@ -82,6 +83,17 @@ struct block_transfer_request {
 	uint64_t block_index;
 	uint64_t buffer_id;
 	uint32_t buffer_offset;
+	uint32_t reserved;
+};
+
+/* Atomically write a byte range, using scratch for partial logical blocks. */
+struct block_write_bytes_request {
+	struct block_request_header header;
+	uint32_t source_offset;
+	uint64_t source_buffer_id;
+	uint64_t scratch_buffer_id;
+	uint64_t byte_offset;
+	uint32_t byte_count;
 	uint32_t reserved;
 };
 
