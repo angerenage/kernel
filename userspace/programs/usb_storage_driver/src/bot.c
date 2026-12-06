@@ -144,10 +144,17 @@ static bool read_capacity(struct usb_msc_device* device) {
 	return limit != 0u;
 }
 
+static void clear_sense(struct usb_msc_device* device) {
+	uint8_t cdb[6] = {0x03u, 0u, 0u, 0u, 18u, 0u};
+	uint8_t response[18] = {0};
+	(void)command(device, cdb, sizeof(cdb), response, sizeof(response), true);
+}
+
 static bool ready(struct usb_msc_device* device) {
 	uint8_t cdb[6] = {0u};
 	for (unsigned attempt = 0u; attempt < 20u; attempt++) {
 		if (command(device, cdb, sizeof(cdb), NULL, 0u, true)) return true;
+		clear_sense(device);
 		if (sleep_ms(50u) != SYSCALL_STATUS_OK) return false;
 	}
 	return false;
@@ -230,6 +237,14 @@ static bool blocks(struct usb_msc_device* device, uint64_t block, uint32_t count
 
 bool usb_msc_read(struct usb_msc_device* device, uint64_t block, uint32_t count, void* data) {
 	return blocks(device, block, count, data, false);
+}
+
+bool usb_msc_media_ready(struct usb_msc_device* device) {
+	uint8_t cdb[6] = {0u};
+	if (device == NULL) return false;
+	if (command(device, cdb, sizeof(cdb), NULL, 0u, true)) return true;
+	clear_sense(device);
+	return false;
 }
 
 bool usb_msc_write(struct usb_msc_device* device, uint64_t block, uint32_t count, const void* data) {

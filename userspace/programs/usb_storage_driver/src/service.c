@@ -66,6 +66,7 @@ struct msc_block_service {
 	struct usb_msc_device* device;
 	uint64_t next_slice_id;
 	uint64_t next_session_id;
+	bool withdraw;
 	struct msc_block_slice slices[MSC_BLOCK_MAX_SLICES];
 	struct msc_block_session sessions[MSC_BLOCK_MAX_SESSIONS];
 };
@@ -461,12 +462,22 @@ static bool dispatch(struct msc_block_service* service, const struct cap_request
 	memcpy(&header, data, sizeof(header));
 	uint64_t offset, count;
 	if (find_region(service, call->object_id, &offset, &count)) {
+		if (service->device->removable && !usb_msc_media_ready(service->device)) {
+			service->withdraw = true;
+			return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
+		}
 		if (header.op == BLOCK_OP_OPEN) return dispatch_open(service, offset, count, call);
 		if (header.op == BLOCK_OP_SLICE) return dispatch_slice(service, offset, count, call, data);
 		return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 	}
 	struct msc_block_session* session = find_session(service, call->object_id);
 	if (session == NULL) return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
+	if ((header.op == BLOCK_OP_READ || header.op == BLOCK_OP_WRITE || header.op == BLOCK_OP_WRITE_BYTES ||
+				header.op == BLOCK_OP_FLUSH) &&
+			service->device->removable && !usb_msc_media_ready(service->device)) {
+		service->withdraw = true;
+		return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
+	}
 	return dispatch_session(service, session, call, data, header.op);
 }
 
@@ -478,7 +489,9 @@ static bool serve(struct msc_block_service* service) {
 			struct cap_request call;
 			received = false;
 			status = channel_recv(service->endpoint, &call, request_buffer, sizeof(request_buffer), &received);
-			if (status != SYSCALL_STATUS_OK || (received && !dispatch(service, &call, request_buffer))) return false;
+			if (status != SYSCALL_STATUS_OK ||
+					(received && (!dispatch(service, &call, request_buffer) || service->withdraw)))
+				return false;
 		} while (received);
 		do {
 			struct channel_event event;
@@ -519,7 +532,7 @@ static void cleanup(struct msc_block_service* service) {
 	if (service->endpoint != CHANNEL_ID_INVALID) (void)channel_destroy(service->endpoint);
 }
 
-bool usb_msc_block_service_run(cap_id_t device_cap, struct usb_msc_device* device) {
+bool usb_msc_block_service_run(cap_id_t device_cap, struct usb_msc_device* device, bool* out_media_changed) {
 	struct msc_block_service service = {
 		.endpoint = CHANNEL_ID_INVALID,
 		.activity_cap = CAP_ID_INVALID,
@@ -530,6 +543,7 @@ bool usb_msc_block_service_run(cap_id_t device_cap, struct usb_msc_device* devic
 		.next_session_id = 1u
 	};
 	struct self_info self;
+	if (out_media_changed != NULL) *out_media_changed = false;
 	if (device == NULL || device->block_count == 0u || device->block_size == 0u ||
 			process_self_info(&self) != SYSCALL_STATUS_OK)
 		return false;
@@ -549,6 +563,12 @@ bool usb_msc_block_service_run(cap_id_t device_cap, struct usb_msc_device* devic
 				(unsigned long long)device->block_count,
 				device->block_size);
 		success = serve(&service);
+	}
+	if (service.withdraw) {
+		success = false;
+		if (device_remove_child(device_cap, "disk", sizeof("disk") - 1u) == SYSCALL_STATUS_OK &&
+				out_media_changed != NULL)
+			*out_media_changed = true;
 	}
 	cleanup(&service);
 	return success;

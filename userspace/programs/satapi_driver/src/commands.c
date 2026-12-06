@@ -88,7 +88,11 @@ enum satapi_media_status satapi_test_media(const struct ata_transport* transport
 			                                                              : SATAPI_MEDIA_NOT_READY;
 			break;
 		}
-		if (sense_key != SCSI_SENSE_KEY_UNIT_ATTENTION) break;
+		if (sense_key == SCSI_SENSE_KEY_UNIT_ATTENTION) {
+			status = SATAPI_MEDIA_CHANGED;
+			break;
+		}
+		break;
 	}
 done:
 	ata_buffer_release(transport, &sense);

@@ -122,7 +122,7 @@ enum device_driver_result sata_driver_run(cap_id_t device_cap) {
 		.context = &backend, .read = read_blocks, .write = write_blocks, .flush = flush
 	};
 	if (!probe_dma_commands(&transport, &info) ||
-			!ata_block_service_run(device_cap, &transport, &block_info, &block_backend)) {
+			!ata_block_service_run(device_cap, &transport, &block_info, &block_backend, NULL)) {
 		ata_transport_deinitialize(&transport);
 		return DEVICE_DRIVER_ERROR;
 	}

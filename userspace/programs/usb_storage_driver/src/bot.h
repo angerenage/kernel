@@ -21,6 +21,7 @@ struct usb_msc_device {
 
 bool usb_msc_initialize(cap_id_t device_cap, struct usb_msc_device* device);
 void usb_msc_deinitialize(struct usb_msc_device* device);
+bool usb_msc_media_ready(struct usb_msc_device* device);
 
 bool usb_msc_read(struct usb_msc_device* device, uint64_t block, uint32_t count, void* data);
 bool usb_msc_write(struct usb_msc_device* device, uint64_t block, uint32_t count, const void* data);

@@ -59,6 +59,7 @@ struct ata_block_service {
 	const struct ata_transport* transport;
 	const struct ata_block_info* info;
 	const struct ata_block_backend* backend;
+	bool withdraw;
 	uint64_t next_slice_id;
 	uint64_t next_session_id;
 	struct ata_block_slice slices[ATA_BLOCK_MAX_SLICES];
@@ -474,12 +475,24 @@ static bool dispatch(struct ata_block_service* service, const struct cap_request
 	if (data == NULL || call->request_size < sizeof(header)) return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 	memcpy(&header, data, sizeof(header));
 	if (find_region(service, call->object_id, &block_offset, &block_count)) {
+		if (service->info->removable && service->backend->media_ready != NULL &&
+				!service->backend->media_ready(service->backend->context)) {
+			service->withdraw = true;
+			return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
+		}
 		if (header.op == BLOCK_OP_OPEN) return dispatch_open(service, block_offset, block_count, call);
 		if (header.op == BLOCK_OP_SLICE) return dispatch_slice(service, block_offset, block_count, call, data);
 		return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 	}
 	session = find_session(service, call->object_id);
 	if (session == NULL || session->caller != call->caller) return reply(call, NULL, 0u, SYSCALL_STATUS_DENIED);
+	if ((header.op == BLOCK_OP_READ || header.op == BLOCK_OP_WRITE || header.op == BLOCK_OP_WRITE_BYTES ||
+				header.op == BLOCK_OP_FLUSH) &&
+			service->info->removable && service->backend->media_ready != NULL &&
+			!service->backend->media_ready(service->backend->context)) {
+		service->withdraw = true;
+		return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
+	}
 	switch (header.op) {
 	case BLOCK_OP_ALLOCATE_BUFFER:
 		return dispatch_allocate(service, session, call, data);
@@ -507,7 +520,7 @@ static bool serve(struct ata_block_service* service) {
 			received = false;
 			status = channel_recv(service->endpoint, &call, request_buffer, sizeof(request_buffer), &received);
 			if (status != SYSCALL_STATUS_OK) return false;
-			if (received && !dispatch(service, &call, request_buffer)) return false;
+			if (received && (!dispatch(service, &call, request_buffer) || service->withdraw)) return false;
 		} while (received);
 		do {
 			struct channel_event event;
@@ -548,7 +561,7 @@ static void cleanup(struct ata_block_service* service) {
 }
 
 bool ata_block_service_run(cap_id_t device_cap, const struct ata_transport* transport,
-		const struct ata_block_info* info, const struct ata_block_backend* backend) {
+		const struct ata_block_info* info, const struct ata_block_backend* backend, bool* out_media_changed) {
 	struct ata_block_service service = {
 		.endpoint = CHANNEL_ID_INVALID,
 		.activity_cap = CAP_ID_INVALID,
@@ -564,6 +577,7 @@ bool ata_block_service_run(cap_id_t device_cap, const struct ata_transport* tran
 	};
 	bool success = false;
 
+	if (out_media_changed != NULL) *out_media_changed = false;
 	if (transport == NULL || info == NULL || backend == NULL || backend->read == NULL || info->name == NULL ||
 			info->block_count == 0u || info->block_size == 0u || info->max_transfer_blocks == 0u ||
 			info->max_transfer_blocks > UINT32_MAX / info->block_size ||
@@ -588,6 +602,12 @@ bool ata_block_service_run(cap_id_t device_cap, const struct ata_transport* tran
 			(unsigned long long)info->block_count,
 			info->block_size);
 	success = serve(&service);
+	if (service.withdraw) {
+		success = false;
+		if (device_remove_child(device_cap, info->name, strlen(info->name)) == SYSCALL_STATUS_OK &&
+				out_media_changed != NULL)
+			*out_media_changed = true;
+	}
 
 done:
 	cleanup(&service);
