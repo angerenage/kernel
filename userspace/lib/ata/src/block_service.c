@@ -157,6 +157,46 @@ static struct ata_block_buffer* find_buffer(struct ata_block_session* session, u
 	return NULL;
 }
 
+static bool allocate_slice_object_id(struct ata_block_service* service, uint64_t* out_object_id) {
+	const uint64_t maximum = ATA_BLOCK_SESSION_OBJECT_BASE - ATA_BLOCK_SLICE_OBJECT_BASE - 1u;
+	for (size_t attempt = 0u; attempt <= ATA_BLOCK_MAX_SLICES; attempt++) {
+		uint64_t id = service->next_slice_id;
+		service->next_slice_id = id == maximum ? 1u : id + 1u;
+		uint64_t object_id = ATA_BLOCK_SLICE_OBJECT_BASE + id;
+		if (find_slice(service, object_id) == NULL) {
+			*out_object_id = object_id;
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool allocate_session_object_id(struct ata_block_service* service, uint64_t* out_object_id) {
+	const uint64_t maximum = UINT64_MAX - ATA_BLOCK_SESSION_OBJECT_BASE;
+	for (size_t attempt = 0u; attempt <= ATA_BLOCK_MAX_SESSIONS; attempt++) {
+		uint64_t id = service->next_session_id;
+		service->next_session_id = id == maximum ? 1u : id + 1u;
+		uint64_t object_id = ATA_BLOCK_SESSION_OBJECT_BASE + id;
+		if (find_session(service, object_id) == NULL) {
+			*out_object_id = object_id;
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool allocate_buffer_id(struct ata_block_session* session, uint64_t* out_id) {
+	for (size_t attempt = 0u; attempt <= ATA_BLOCK_MAX_BUFFERS; attempt++) {
+		uint64_t id = session->next_buffer_id;
+		session->next_buffer_id = id == UINT64_MAX ? 1u : id + 1u;
+		if (find_buffer(session, id) == NULL) {
+			*out_id = id;
+			return true;
+		}
+	}
+	return false;
+}
+
 static void release_buffer(const struct ata_transport* transport, struct ata_block_buffer* buffer) {
 	if (buffer == NULL || !buffer->used) return;
 	if (buffer->client_cap != CAP_ID_INVALID) (void)cap_revoke(buffer->client_cap, 0u);
@@ -191,9 +231,11 @@ static bool dispatch_open(struct ata_block_service* service, uint64_t block_offs
 			break;
 		}
 	if (session == NULL) return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
+	uint64_t object_id;
+	if (!allocate_session_object_id(service, &object_id)) return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
 	*session = (struct ata_block_session){
 		.active = true,
-		.object_id = ATA_BLOCK_SESSION_OBJECT_BASE + service->next_session_id++,
+		.object_id = object_id,
 		.caller = call->caller,
 		.block_offset = block_offset,
 		.block_count = block_count,
@@ -245,9 +287,11 @@ static bool dispatch_slice(struct ata_block_service* service, uint64_t parent_of
 			break;
 		}
 	if (slice == NULL) return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
+	uint64_t object_id;
+	if (!allocate_slice_object_id(service, &object_id)) return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
 	*slice = (struct ata_block_slice){
 		.active = true,
-		.object_id = ATA_BLOCK_SLICE_OBJECT_BASE + service->next_slice_id++,
+		.object_id = object_id,
 		.block_offset = parent_offset + request.block_index,
 		.block_count = request.block_count
 	};
@@ -283,9 +327,11 @@ static bool dispatch_allocate(struct ata_block_service* service, struct ata_bloc
 			break;
 		}
 	if (buffer == NULL) return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
+	uint64_t buffer_id;
+	if (!allocate_buffer_id(session, &buffer_id)) return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
 	*buffer = (struct ata_block_buffer){
 		.used = true,
-		.id = session->next_buffer_id++,
+		.id = buffer_id,
 		.client_cap = CAP_ID_INVALID,
 		.sata = {.memory_cap = CAP_ID_INVALID, .address_space_cap = CAP_ID_INVALID, .mapping_cap = CAP_ID_INVALID}
 	};
@@ -416,8 +462,8 @@ static bool serve(struct ata_block_service* service) {
 			if (status != SYSCALL_STATUS_OK) return false;
 			if (received && event.type == CHANNEL_EVENT_CAP_ZERO_GRANTS) {
 				struct ata_block_session* session = find_session(service, event.object_id);
-				if (session != NULL) {
-					(void)cap_unpublish_if_unused(service->endpoint, session->object_id);
+				if (session != NULL &&
+						cap_unpublish_if_unused(service->endpoint, session->object_id) == SYSCALL_STATUS_OK) {
 					release_session(service->transport, session);
 				}
 				else {
