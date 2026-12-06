@@ -153,6 +153,14 @@ static bool ready(struct usb_msc_device* device) {
 	return false;
 }
 
+static bool read_mode(struct usb_msc_device* device) {
+	uint8_t cdb[6] = {0x1au, 0x08u, 0x3fu, 0u, 4u, 0u};
+	uint8_t response[4] = {0};
+	if (!command(device, cdb, sizeof(cdb), response, sizeof(response), true) || response[0] < 3u) return false;
+	device->writable = (response[2] & 0x80u) == 0u;
+	return true;
+}
+
 bool usb_msc_initialize(cap_id_t device_cap, struct usb_msc_device* device) {
 	if (device == NULL) return false;
 	*device = (struct usb_msc_device){.transport_cap = CAP_ID_INVALID};
@@ -180,7 +188,7 @@ bool usb_msc_initialize(cap_id_t device_cap, struct usb_msc_device* device) {
 	uint8_t inquiry_cdb[6] = {0x12u, 0u, 0u, 0u, 36u, 0u};
 	uint8_t inquiry[36] = {0};
 	if (!command(device, inquiry_cdb, sizeof(inquiry_cdb), inquiry, sizeof(inquiry), true) ||
-			(inquiry[0] & 0x1fu) != 0u || !ready(device) || !read_capacity(device))
+			(inquiry[0] & 0x1fu) != 0u || !ready(device) || !read_capacity(device) || !read_mode(device))
 		goto failed;
 	device->removable = (inquiry[1] & 0x80u) != 0u;
 	void* probe = malloc(device->block_size);
@@ -189,6 +197,7 @@ bool usb_msc_initialize(cap_id_t device_cap, struct usb_msc_device* device) {
 		goto failed;
 	}
 	free(probe);
+	device->flush_supported = device->writable && usb_msc_flush(device);
 	return true;
 
 failed:

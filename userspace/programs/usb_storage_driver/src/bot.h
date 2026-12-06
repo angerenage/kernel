@@ -15,6 +15,8 @@ struct usb_msc_device {
 	uint8_t bulk_out;
 	uint8_t interface_number;
 	bool removable;
+	bool writable;
+	bool flush_supported;
 };
 
 bool usb_msc_initialize(cap_id_t device_cap, struct usb_msc_device* device);

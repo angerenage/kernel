@@ -98,12 +98,15 @@ static bool create_child(cap_id_t parent, cap_id_t block_cap, const struct usb_m
 	if (status == SYSCALL_STATUS_OK) status = add_u64(&builder, "block_count", device->block_count);
 	if (status == SYSCALL_STATUS_OK) status = add_u64(&builder, "block_size", device->block_size);
 	if (status == SYSCALL_STATUS_OK) status = add_u64(&builder, "max_transfer_blocks", device->max_transfer_blocks);
-	if (status == SYSCALL_STATUS_OK) status = add_bool(&builder, "writable", true);
+	if (status == SYSCALL_STATUS_OK) status = add_bool(&builder, "writable", device->writable);
 	if (status == SYSCALL_STATUS_OK) status = add_bool(&builder, "removable", device->removable);
-	if (status == SYSCALL_STATUS_OK) status = add_bool(&builder, "flush_supported", true);
+	if (status == SYSCALL_STATUS_OK) status = add_bool(&builder, "flush_supported", device->flush_supported);
 	if (status == SYSCALL_STATUS_OK)
-		status = device_builder_add_resource(
-				&builder, BLOCK_RESOURCE, sizeof(BLOCK_RESOURCE) - 1u, block_cap, BLOCK_DRIVER_RIGHTS);
+		status = device_builder_add_resource(&builder,
+				BLOCK_RESOURCE,
+				sizeof(BLOCK_RESOURCE) - 1u,
+				block_cap,
+				device->writable ? BLOCK_DRIVER_RIGHTS : BLOCK_READER_RIGHTS);
 	if (status == SYSCALL_STATUS_OK) status = device_builder_commit(&builder);
 	if (status != SYSCALL_STATUS_OK) (void)device_builder_abort(&builder);
 	return status == SYSCALL_STATUS_OK;
@@ -180,13 +183,15 @@ static bool dispatch_open(
 		.block_count = count,
 		.block_size = service->device->block_size,
 		.max_transfer_blocks = service->device->max_transfer_blocks,
-		.flags = BLOCK_DEVICE_WRITABLE | BLOCK_DEVICE_FLUSH_SUPPORTED |
-		         (service->device->removable ? BLOCK_DEVICE_REMOVABLE : 0u)
+		.flags = service->device->removable ? BLOCK_DEVICE_REMOVABLE : 0u
 	};
+	if (service->device->writable && (call->rights & CAP_WRITE) != 0u) response.flags |= BLOCK_DEVICE_WRITABLE;
+	if (service->device->flush_supported && (call->rights & CAP_WRITE) != 0u)
+		response.flags |= BLOCK_DEVICE_FLUSH_SUPPORTED;
 	if (cap_publish(service->endpoint,
 				session->object_id,
 				call->caller,
-				call->rights & BLOCK_DRIVER_RIGHTS,
+				call->rights & (service->device->writable ? BLOCK_DRIVER_RIGHTS : BLOCK_READER_RIGHTS),
 				&response.session_cap) != SYSCALL_STATUS_OK) {
 		release_session(session);
 		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
@@ -336,6 +341,7 @@ static bool dispatch_session(struct msc_block_service* service, struct msc_block
 		if ((call->rights & CAP_WRITE) == 0u) return reply(call, NULL, 0u, SYSCALL_STATUS_DENIED);
 		if (call->request_size != sizeof(struct block_flush_request))
 			return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
+		if (!service->device->flush_supported) return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
 		return reply(call, NULL, 0u, usb_msc_flush(service->device) ? SYSCALL_STATUS_OK : SYSCALL_STATUS_FAILED);
 	case BLOCK_OP_RELEASE_BUFFER: {
 		struct block_release_buffer_request request;
