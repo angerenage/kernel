@@ -530,6 +530,23 @@ enum configured_mount_readiness {
 	CONFIGURED_MOUNTS_FAILED,
 };
 
+enum configured_mount_state {
+	CONFIGURED_MOUNT_PENDING,
+	CONFIGURED_MOUNT_ACTIVE,
+	CONFIGURED_MOUNT_STALE,
+};
+
+struct configured_mount_binding {
+	enum configured_mount_state state;
+	process_id_t provider;
+};
+
+enum configured_mount_health {
+	CONFIGURED_MOUNT_HEALTH_READY,
+	CONFIGURED_MOUNT_HEALTH_CHANGED,
+	CONFIGURED_MOUNT_HEALTH_FAILED,
+};
+
 enum driver_catalog_readiness {
 	DRIVER_CATALOG_WAIT,
 	DRIVER_CATALOG_READY,
@@ -571,8 +588,8 @@ static enum driver_catalog_readiness update_driver_catalog(void) {
 	return DRIVER_CATALOG_READY;
 }
 
-static enum configured_mount_readiness mount_configured_filesystems(
-		const struct init_configuration* configuration, bool* mounted, bool* bootfs_at_root) {
+static enum configured_mount_readiness mount_configured_filesystems(const struct init_configuration* configuration,
+		struct configured_mount_binding* bindings, bool* bootfs_at_root) {
 	const struct registry_protocol_query vfs_query = {
 		.namespace_path = VFS_NAMESPACE,
 		.protocol = VFS_PROTOCOL_NAME,
@@ -593,8 +610,9 @@ static enum configured_mount_readiness mount_configured_filesystems(
 		for (size_t index = 0u; index < configuration->mount_count; index++) {
 			bool root_mount = strcmp(configuration->mounts[index].mount_point, "/") == 0;
 			if ((order == 0u) != root_mount) continue;
-			if (mounted[index]) continue;
+			if (bindings[index].state == CONFIGURED_MOUNT_ACTIVE) continue;
 			const struct init_mount_configuration* mount = &configuration->mounts[index];
+			bool replacing = bindings[index].state == CONFIGURED_MOUNT_STALE;
 			struct registry_service_handle filesystem = {.capability = CAP_ID_INVALID};
 			struct registry_call_result acquire = registry_acquire(&filesystem_query, mount->service, &filesystem);
 			if (acquire.status == REGISTRY_STATUS_NOT_FOUND) {
@@ -613,7 +631,7 @@ static enum configured_mount_readiness mount_configured_filesystems(
 			syscall_status_t status = cap_delegate(filesystem.capability, vfs.owner, rights, &delegated);
 			struct filesystem_call_result result = {.status = FILESYSTEM_STATUS_NONE, .transport_status = status};
 			bool delegated_consumed = false;
-			if (status == SYSCALL_STATUS_OK && root_mount) {
+			if (status == SYSCALL_STATUS_OK && root_mount && !replacing) {
 				delegated_consumed = true;
 				if (init_root_pivot(&vfs, delegated, read_only ? VFS_MOUNT_READ_ONLY : 0u))
 					result = (struct filesystem_call_result){
@@ -622,12 +640,20 @@ static enum configured_mount_readiness mount_configured_filesystems(
 					};
 				else result.transport_status = SYSCALL_STATUS_FAILED;
 			}
-			else if (status == SYSCALL_STATUS_OK)
-				result = vfs_directory_mount(vfs.capability,
-						mount->mount_point,
-						strlen(mount->mount_point),
-						delegated,
-						read_only ? VFS_MOUNT_READ_ONLY : 0u);
+			else if (status == SYSCALL_STATUS_OK) {
+				if (replacing)
+					result = vfs_directory_replace_mount(vfs.capability,
+							mount->mount_point,
+							strlen(mount->mount_point),
+							delegated,
+							read_only ? VFS_MOUNT_READ_ONLY : 0u);
+				else
+					result = vfs_directory_mount(vfs.capability,
+							mount->mount_point,
+							strlen(mount->mount_point),
+							delegated,
+							read_only ? VFS_MOUNT_READ_ONLY : 0u);
+			}
 			if (result.transport_status != SYSCALL_STATUS_OK || result.status != FILESYSTEM_STATUS_OK) {
 				if (!delegated_consumed && delegated != CAP_ID_INVALID) (void)cap_revoke(delegated, 0u);
 				(void)cap_drop(filesystem.capability);
@@ -643,16 +669,21 @@ static enum configured_mount_readiness mount_configured_filesystems(
 				(void)cap_drop(vfs.capability);
 				return CONFIGURED_MOUNTS_FAILED;
 			}
-			mounted[index] = true;
-			if (root_mount) *bootfs_at_root = false;
-			printf("init: mounted filesystem %s at %s%s\n",
+			bindings[index] = (struct configured_mount_binding){
+				.state = CONFIGURED_MOUNT_ACTIVE,
+				.provider = filesystem.owner,
+			};
+			if (root_mount && !replacing) *bootfs_at_root = false;
+			printf("init: %s filesystem %s at %s%s\n",
+					replacing ? "replaced" : "mounted",
 					mount->service,
 					mount->mount_point,
 					read_only ? " read-only" : "");
 		}
 		if (order == 0u) {
 			for (size_t index = 0u; index < configuration->mount_count; index++) {
-				if (strcmp(configuration->mounts[index].mount_point, "/") == 0 && !mounted[index]) {
+				if (strcmp(configuration->mounts[index].mount_point, "/") == 0 &&
+						bindings[index].state != CONFIGURED_MOUNT_ACTIVE) {
 					(void)cap_drop(vfs.capability);
 					return CONFIGURED_MOUNTS_WAIT;
 				}
@@ -661,6 +692,44 @@ static enum configured_mount_readiness mount_configured_filesystems(
 	}
 	if (cap_drop(vfs.capability) != SYSCALL_STATUS_OK) return CONFIGURED_MOUNTS_FAILED;
 	return waiting ? CONFIGURED_MOUNTS_WAIT : CONFIGURED_MOUNTS_READY;
+}
+
+static enum configured_mount_health check_configured_mounts(
+		const struct init_configuration* configuration, struct configured_mount_binding* bindings) {
+	const struct registry_protocol_query query = {
+		.namespace_path = FILESYSTEM_NAMESPACE,
+		.protocol = FILESYSTEM_PROTOCOL_NAME,
+		.major = FILESYSTEM_PROTOCOL_VERSION_MAJOR,
+		.minor = FILESYSTEM_PROTOCOL_VERSION_MINOR,
+	};
+	bool changed = false;
+	for (size_t index = 0u; index < configuration->mount_count; index++) {
+		if (bindings[index].state != CONFIGURED_MOUNT_ACTIVE) continue;
+		struct registry_service_handle filesystem = {.capability = CAP_ID_INVALID};
+		struct registry_call_result result =
+				registry_acquire(&query, configuration->mounts[index].service, &filesystem);
+		if (result.transport_status != SYSCALL_STATUS_OK) return CONFIGURED_MOUNT_HEALTH_FAILED;
+		if (result.status == REGISTRY_STATUS_NOT_FOUND) {
+			bindings[index].state = CONFIGURED_MOUNT_STALE;
+			bindings[index].provider = PROCESS_PID_INVALID;
+			changed = true;
+			printf("init: filesystem %s at %s is unavailable, waiting for replacement\n",
+					configuration->mounts[index].service,
+					configuration->mounts[index].mount_point);
+			continue;
+		}
+		if (result.status != REGISTRY_STATUS_OK) return CONFIGURED_MOUNT_HEALTH_FAILED;
+		if (filesystem.owner != bindings[index].provider) {
+			bindings[index].state = CONFIGURED_MOUNT_STALE;
+			bindings[index].provider = PROCESS_PID_INVALID;
+			changed = true;
+			printf("init: filesystem %s at %s changed provider, replacing mount\n",
+					configuration->mounts[index].service,
+					configuration->mounts[index].mount_point);
+		}
+		if (cap_drop(filesystem.capability) != SYSCALL_STATUS_OK) return CONFIGURED_MOUNT_HEALTH_FAILED;
+	}
+	return changed ? CONFIGURED_MOUNT_HEALTH_CHANGED : CONFIGURED_MOUNT_HEALTH_READY;
 }
 
 static bool service_available(const struct registry_service_selector* selector) {
@@ -762,7 +831,7 @@ int supervisor_run(struct init_state* init, cap_id_t registry_process_cap) {
 	bool bootfs_started = false;
 	bool configuration_loaded = false;
 	bool configured_mounts_ready = false;
-	bool configured_mounts[INIT_CONFIGURATION_MAX_MOUNTS] = {false};
+	struct configured_mount_binding configured_mounts[INIT_CONFIGURATION_MAX_MOUNTS] = {0};
 	bool device_manager_started = false;
 	bool driver_catalog_updated = false;
 	bool terminal_started = false;
@@ -1059,6 +1128,14 @@ int supervisor_run(struct init_state* init, cap_id_t registry_process_cap) {
 				continue;
 			}
 			processes[SUPERVISED_DEVICE_MANAGER].state = SUPERVISED_PROCESS_STOPPED;
+		}
+		if (device_manager_started) {
+			enum configured_mount_health health = check_configured_mounts(&configuration, configured_mounts);
+			if (health == CONFIGURED_MOUNT_HEALTH_FAILED) return 1;
+			if (health == CONFIGURED_MOUNT_HEALTH_CHANGED) {
+				configured_mounts_ready = false;
+				driver_catalog_updated = false;
+			}
 		}
 		if (device_manager_started && !configured_mounts_ready) {
 			enum configured_mount_readiness readiness =

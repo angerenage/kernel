@@ -25,6 +25,7 @@ enum vfs_op {
 	VFS_OP_MOUNT = 5u,
 	VFS_OP_UNMOUNT = 6u,
 	VFS_OP_REPLACE_ROOT = 7u,
+	VFS_OP_REPLACE_MOUNT = 8u,
 };
 
 /* Followed by path_size bytes containing one normalized absolute path. */
@@ -97,13 +98,15 @@ struct vfs_replace_root_request {
  * the directory capability's rights. Path operations on a directory detached
  * by removal or unmount return FILESYSTEM_STATUS_BUSY.
  *
- * MOUNT and UNMOUNT are VFS-service operations selecting a normalized absolute
- * path. root_capability is a raw root-directory capability already delegated
- * to the VFS process. A mount may overlay an existing directory or create a
- * synthetic final path component below an existing directory. The VFS retains
- * the root only when mounting succeeds and drops it on unmount. Covered
- * contents reappear afterward. Existing node capabilities remain valid, and
- * nested mounts make their ancestor mount busy. A mounted directory reports
+ * MOUNT, REPLACE_MOUNT, and UNMOUNT are VFS-service operations selecting a
+ * normalized absolute path. root_capability is a raw root-directory capability
+ * already delegated to the VFS process. A mount may overlay an existing
+ * directory or create a synthetic final path component below an existing
+ * directory. Replacement requires an exact existing mount and atomically
+ * exchanges its root while preserving nested mounts. The VFS retains the root
+ * only when installation succeeds and drops it on unmount. Covered contents
+ * reappear afterward. Existing node capabilities remain valid, and nested
+ * mounts make their ancestor mount busy. A mounted directory reports
  * FILESYSTEM_NODE_MOUNT_POINT in its metadata.
  *
  * REPLACE_ROOT atomically replaces the sole root mount and installs a supplied

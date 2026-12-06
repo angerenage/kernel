@@ -166,8 +166,8 @@ struct filesystem_call_result vfs_rename(
 	return rename_path(vfs_cap, VFS_OP_RENAME, old_path, old_path_size, new_path, new_path_size, true);
 }
 
-struct filesystem_call_result vfs_directory_mount(
-		cap_id_t vfs_cap, const void* path, size_t path_size, cap_id_t fs_root_cap, uint32_t flags) {
+static struct filesystem_call_result mount_call(
+		cap_id_t vfs_cap, uint32_t op, const void* path, size_t path_size, cap_id_t fs_root_cap, uint32_t flags) {
 	struct vfs_mount_request* request;
 	struct filesystem_response_header response;
 	struct filesystem_call_result call_result;
@@ -180,7 +180,7 @@ struct filesystem_call_result vfs_directory_mount(
 	request = malloc(request_size);
 	if (request == NULL) return result(FILESYSTEM_STATUS_NONE, SYSCALL_STATUS_FAILED);
 	*request = (struct vfs_mount_request){
-		.header = {.op = VFS_OP_MOUNT},
+		.header = {.op = op},
 		.path_size = (uint32_t)path_size,
 		.flags = flags,
 		.root_capability = fs_root_cap,
@@ -191,6 +191,16 @@ struct filesystem_call_result vfs_directory_mount(
 		call_result = call_fixed(vfs_cap, request, request_size, &response, sizeof(response));
 	free(request);
 	return call_result;
+}
+
+struct filesystem_call_result vfs_directory_mount(
+		cap_id_t vfs_cap, const void* path, size_t path_size, cap_id_t fs_root_cap, uint32_t flags) {
+	return mount_call(vfs_cap, VFS_OP_MOUNT, path, path_size, fs_root_cap, flags);
+}
+
+struct filesystem_call_result vfs_directory_replace_mount(
+		cap_id_t vfs_cap, const void* path, size_t path_size, cap_id_t fs_root_cap, uint32_t flags) {
+	return mount_call(vfs_cap, VFS_OP_REPLACE_MOUNT, path, path_size, fs_root_cap, flags);
 }
 
 struct filesystem_call_result vfs_directory_unmount(cap_id_t vfs_cap, const void* path, size_t path_size) {

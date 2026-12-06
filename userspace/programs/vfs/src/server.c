@@ -904,6 +904,12 @@ static void free_mount_record(struct vfs_mount* mount) {
 	free(mount);
 }
 
+static void detach_mount_directories(uint64_t mount_id) {
+	for (struct vfs_directory* item = directories; item != NULL; item = item->next) {
+		if (item->mount_id == mount_id) item->attached = false;
+	}
+}
+
 static struct filesystem_call_result prepare_mount(const char* path, size_t path_size, cap_id_t root_capability,
 		uint32_t flags, bool synthetic, struct vfs_mount** out_mount) {
 	struct filesystem_node_info info;
@@ -1033,9 +1039,7 @@ static bool remove_mount(const struct cap_request* call, struct vfs_mount* mount
 	status = cap_drop(mount->root_cap);
 	if (status != SYSCALL_STATUS_OK) return reply_transport(call, status);
 	unlink_mount(mount);
-	for (struct vfs_directory* item = directories; item != NULL; item = item->next) {
-		if (item->mount_id == mount->id) item->attached = false;
-	}
+	detach_mount_directories(mount->id);
 	free(mount->path);
 	free(mount);
 	return reply_domain(call, FILESYSTEM_STATUS_OK);
@@ -1055,6 +1059,42 @@ static bool handle_unmount(const struct cap_request* call, const void* data) {
 	path = (const char*)data + sizeof(request);
 	if (!absolute_path_valid(path, request.path_size)) return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
 	return remove_mount(call, find_exact_mount(path, request.path_size));
+}
+
+static bool handle_replace_mount(const struct cap_request* call, const void* data) {
+	struct vfs_mount_request request;
+	struct vfs_mount* replacement = NULL;
+	const char* path;
+	size_t expected_size;
+	if (!request_has_rights(call, CAP_CALL | CAP_MANAGE)) return reply_transport(call, SYSCALL_STATUS_DENIED);
+	if (!copy_request(call, data, &request, sizeof(request)) || request.path_size == 0u ||
+			request.path_size > CAP_MAX_REQUEST_SIZE - sizeof(request) ||
+			(expected_size = sizeof(request) + request.path_size) != call->request_size ||
+			call->response_capacity < sizeof(struct filesystem_response_header) ||
+			(request.flags & ~VFS_MOUNT_READ_ONLY) != 0u || request.root_capability == CAP_ID_INVALID)
+		return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
+	path = (const char*)data + sizeof(request);
+	if (!absolute_path_valid(path, request.path_size)) return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
+	struct vfs_mount* existing = find_exact_mount(path, request.path_size);
+	if (existing == NULL) return reply_domain(call, FILESYSTEM_STATUS_NOT_FOUND);
+	if (existing->root_cap == request.root_capability) {
+		if (existing->flags == request.flags) return reply_domain(call, FILESYSTEM_STATUS_OK);
+		return reply_domain(call, FILESYSTEM_STATUS_BUSY);
+	}
+	struct filesystem_call_result result = prepare_mount(
+			path, request.path_size, request.root_capability, request.flags, existing->synthetic, &replacement);
+	if (result.transport_status != SYSCALL_STATUS_OK || result.status != FILESYSTEM_STATUS_OK)
+		return reply_call_failure(call, result);
+	syscall_status_t status = cap_drop(existing->root_cap);
+	if (status != SYSCALL_STATUS_OK) {
+		free_mount_record(replacement);
+		return reply_transport(call, status);
+	}
+	unlink_mount(existing);
+	detach_mount_directories(existing->id);
+	free_mount_record(existing);
+	insert_mount(replacement);
+	return reply_domain(call, FILESYSTEM_STATUS_OK);
 }
 
 static bool handle_replace_root(const struct cap_request* call, const void* data) {
@@ -1095,9 +1135,7 @@ static bool handle_replace_root(const struct cap_request* call, const void* data
 		return reply_transport(call, status);
 	}
 	unlink_mount(root);
-	for (struct vfs_directory* item = directories; item != NULL; item = item->next) {
-		if (item->mount_id == root->id) item->attached = false;
-	}
+	detach_mount_directories(root->id);
 	free_mount_record(root);
 	insert_mount(new_root);
 	insert_mount(new_boot);
@@ -1123,6 +1161,8 @@ static bool dispatch_service(
 		return handle_unmount(call, data);
 	case VFS_OP_REPLACE_ROOT:
 		return handle_replace_root(call, data);
+	case VFS_OP_REPLACE_MOUNT:
+		return handle_replace_mount(call, data);
 	default:
 		return reply_transport(call, SYSCALL_STATUS_BAD_ARGUMENT);
 	}

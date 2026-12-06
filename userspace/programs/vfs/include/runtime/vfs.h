@@ -25,6 +25,10 @@ struct filesystem_call_result vfs_rename(
 struct filesystem_call_result vfs_directory_mount(
 		cap_id_t vfs_cap, const void* path, size_t path_size, cap_id_t fs_root_cap, uint32_t flags);
 
+/* Atomically replace the raw filesystem covering exactly one absolute path. */
+struct filesystem_call_result vfs_directory_replace_mount(
+		cap_id_t vfs_cap, const void* path, size_t path_size, cap_id_t fs_root_cap, uint32_t flags);
+
 /* Unmount the raw filesystem covering exactly one absolute path. */
 struct filesystem_call_result vfs_directory_unmount(cap_id_t vfs_cap, const void* path, size_t path_size);
 
