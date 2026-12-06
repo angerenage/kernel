@@ -363,13 +363,11 @@ static bool transfer_valid(const struct ata_block_service* service, const struct
 static bool dispatch_transfer(struct ata_block_service* service, struct ata_block_session* session,
 		const struct cap_request* call, const void* data, bool write) {
 	struct block_transfer_request request;
-	struct block_transfer_response response = {0};
 	struct ata_block_buffer* buffer;
 	bool success;
 
 	if ((call->rights & (write ? CAP_WRITE : CAP_READ)) == 0u) return reply(call, NULL, 0u, SYSCALL_STATUS_DENIED);
-	if (call->request_size != sizeof(request) || call->response_capacity < sizeof(response))
-		return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
+	if (call->request_size != sizeof(request)) return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 	memcpy(&request, data, sizeof(request));
 	buffer = find_buffer(session, request.buffer_id);
 	if (buffer == NULL || !transfer_valid(service, session, &request, buffer))
@@ -385,8 +383,7 @@ static bool dispatch_transfer(struct ata_block_service* service, struct ata_bloc
 		success = service->backend->read(
 				service->backend->context, &buffer->sata, request.buffer_offset, block_index, request.block_count);
 	if (!success) return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
-	response.transferred_blocks = request.block_count;
-	return reply(call, &response, sizeof(response), SYSCALL_STATUS_OK);
+	return reply(call, NULL, 0u, SYSCALL_STATUS_OK);
 }
 
 static bool dispatch_flush(struct ata_block_service* service, const struct cap_request* call) {

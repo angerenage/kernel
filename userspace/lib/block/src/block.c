@@ -39,7 +39,8 @@ static syscall_status_t block_device_open_with_rights(
 			device_cap, BLOCK_RESOURCE, sizeof(BLOCK_RESOURCE) - 1u, rights, &out_device->root_cap);
 	if (status == SYSCALL_STATUS_OK) status = open_session(out_device->root_cap, &response);
 	if (status != SYSCALL_STATUS_OK) {
-		block_device_close(out_device);
+		out_device->session_cap = response.session_cap;
+		(void)block_device_close(out_device);
 		return status;
 	}
 	out_device->session_cap = response.session_cap;
@@ -58,11 +59,20 @@ syscall_status_t block_device_open_read_only(cap_id_t device_cap, struct block_d
 	return block_device_open_with_rights(device_cap, BLOCK_READER_RIGHTS, out_device);
 }
 
-void block_device_close(struct block_device* device) {
-	if (device == NULL) return;
-	if (device->session_cap != CAP_ID_INVALID) (void)cap_drop(device->session_cap);
-	if (device->root_cap != CAP_ID_INVALID) (void)cap_drop(device->root_cap);
+syscall_status_t block_device_close(struct block_device* device) {
+	if (device == NULL) return SYSCALL_STATUS_BAD_ARGUMENT;
+	if (device->session_cap != CAP_ID_INVALID) {
+		syscall_status_t status = cap_drop(device->session_cap);
+		if (status != SYSCALL_STATUS_OK) return status;
+		device->session_cap = CAP_ID_INVALID;
+	}
+	if (device->root_cap != CAP_ID_INVALID) {
+		syscall_status_t status = cap_drop(device->root_cap);
+		if (status != SYSCALL_STATUS_OK) return status;
+		device->root_cap = CAP_ID_INVALID;
+	}
 	*device = (struct block_device){.root_cap = CAP_ID_INVALID, .session_cap = CAP_ID_INVALID};
+	return SYSCALL_STATUS_OK;
 }
 
 syscall_status_t block_device_slice(
@@ -127,6 +137,10 @@ syscall_status_t block_buffer_allocate(
 				0u,
 				0u,
 				&mapping);
+		if (mapping.mapping_cap != CAP_ID_INVALID) {
+			out_buffer->mapping_cap = mapping.mapping_cap;
+			out_buffer->address = (uint8_t*)mapping.address;
+		}
 	}
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
@@ -137,26 +151,42 @@ syscall_status_t block_buffer_allocate(
 		block_buffer_release(device, out_buffer);
 		return status;
 	}
-	out_buffer->mapping_cap = mapping.mapping_cap;
-	out_buffer->address = (uint8_t*)mapping.address;
 	return SYSCALL_STATUS_OK;
 }
 
-void block_buffer_release(const struct block_device* device, struct block_buffer* buffer) {
-	if (buffer == NULL) return;
-	if (buffer->mapping_cap != CAP_ID_INVALID) (void)mapping_unmap(buffer->mapping_cap);
-	if (buffer->address_space_cap != CAP_ID_INVALID) (void)cap_drop(buffer->address_space_cap);
-	if (buffer->memory_cap != CAP_ID_INVALID) (void)cap_drop(buffer->memory_cap);
-	if (device != NULL && device->session_cap != CAP_ID_INVALID && buffer->id != 0u) {
+syscall_status_t block_buffer_release(const struct block_device* device, struct block_buffer* buffer) {
+	if (buffer == NULL) return SYSCALL_STATUS_BAD_ARGUMENT;
+	if (buffer->mapping_cap != CAP_ID_INVALID) {
+		syscall_status_t status = mapping_unmap(buffer->mapping_cap);
+		if (status != SYSCALL_STATUS_OK) return status;
+		buffer->mapping_cap = CAP_ID_INVALID;
+		buffer->address = NULL;
+	}
+	if (buffer->address_space_cap != CAP_ID_INVALID) {
+		syscall_status_t status = cap_drop(buffer->address_space_cap);
+		if (status != SYSCALL_STATUS_OK) return status;
+		buffer->address_space_cap = CAP_ID_INVALID;
+	}
+	if (buffer->memory_cap != CAP_ID_INVALID) {
+		syscall_status_t status = cap_drop(buffer->memory_cap);
+		if (status != SYSCALL_STATUS_OK) return status;
+		buffer->memory_cap = CAP_ID_INVALID;
+	}
+	if (buffer->id != 0u) {
+		if (device == NULL || device->session_cap == CAP_ID_INVALID) return SYSCALL_STATUS_BAD_ARGUMENT;
 		const struct block_release_buffer_request request = {
 			.header = {.op = BLOCK_OP_RELEASE_BUFFER}, .buffer_id = buffer->id
 		};
 		size_t response_size;
-		(void)cap_call(device->session_cap, &request, sizeof(request), NULL, 0u, &response_size);
+		syscall_status_t status = cap_call(device->session_cap, &request, sizeof(request), NULL, 0u, &response_size);
+		if (status != SYSCALL_STATUS_OK) return status;
+		if (response_size != 0u) return SYSCALL_STATUS_FAILED;
+		buffer->id = 0u;
 	}
 	*buffer = (struct block_buffer){
 		.memory_cap = CAP_ID_INVALID, .address_space_cap = CAP_ID_INVALID, .mapping_cap = CAP_ID_INVALID
 	};
+	return SYSCALL_STATUS_OK;
 }
 
 static syscall_status_t transfer_blocks(const struct block_device* device, struct block_buffer* buffer,
@@ -168,7 +198,6 @@ static syscall_status_t transfer_blocks(const struct block_device* device, struc
 		.buffer_id = buffer == NULL ? 0u : buffer->id,
 		.buffer_offset = buffer_offset
 	};
-	struct block_transfer_response response;
 	size_t response_size;
 	syscall_status_t status;
 
@@ -178,11 +207,9 @@ static syscall_status_t transfer_blocks(const struct block_device* device, struc
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	uint32_t size = block_count * device->block_size;
 	if (buffer_offset > buffer->size || size > buffer->size - buffer_offset) return SYSCALL_STATUS_BAD_ARGUMENT;
-	status = cap_call(device->session_cap, &request, sizeof(request), &response, sizeof(response), &response_size);
+	status = cap_call(device->session_cap, &request, sizeof(request), NULL, 0u, &response_size);
 	if (status != SYSCALL_STATUS_OK) return status;
-	return response_size == sizeof(response) && response.reserved == 0u && response.transferred_blocks == block_count
-				   ? SYSCALL_STATUS_OK
-				   : SYSCALL_STATUS_FAILED;
+	return response_size == 0u ? SYSCALL_STATUS_OK : SYSCALL_STATUS_FAILED;
 }
 
 static bool byte_range_valid(const struct block_device* device, const struct block_buffer* buffer,

@@ -349,8 +349,7 @@ static bool dispatch_transfer(struct msc_block_service* service, struct msc_bloc
 		const struct cap_request* call, const void* data, bool write) {
 	struct block_transfer_request request;
 	if ((call->rights & (write ? CAP_WRITE : CAP_READ)) == 0u) return reply(call, NULL, 0u, SYSCALL_STATUS_DENIED);
-	if (call->request_size != sizeof(request) || call->response_capacity < sizeof(struct block_transfer_response))
-		return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
+	if (call->request_size != sizeof(request)) return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 	memcpy(&request, data, sizeof(request));
 	struct msc_block_buffer* buffer = find_buffer(session, request.buffer_id);
 	if (buffer == NULL || request.reserved != 0u || request.block_count == 0u ||
@@ -366,8 +365,7 @@ static bool dispatch_transfer(struct msc_block_service* service, struct msc_bloc
 			write ? usb_msc_write(service->device, block, request.block_count, buffer->address + request.buffer_offset)
 			      : usb_msc_read(service->device, block, request.block_count, buffer->address + request.buffer_offset);
 	if (!success) return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
-	struct block_transfer_response response = {.transferred_blocks = request.block_count};
-	return reply(call, &response, sizeof(response), SYSCALL_STATUS_OK);
+	return reply(call, NULL, 0u, SYSCALL_STATUS_OK);
 }
 
 static bool dispatch_session(struct msc_block_service* service, struct msc_block_session* session,

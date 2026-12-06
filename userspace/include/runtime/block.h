@@ -85,11 +85,6 @@ struct block_transfer_request {
 	uint32_t reserved;
 };
 
-struct block_transfer_response {
-	uint32_t transferred_blocks;
-	uint32_t reserved;
-};
-
 /* Commit all writes completed before this request. */
 struct block_flush_request {
 	struct block_request_header header;
@@ -128,8 +123,8 @@ syscall_status_t block_device_open(cap_id_t device_cap, struct block_device* out
 /* Open an isolated session without requesting write authority. */
 syscall_status_t block_device_open_read_only(cap_id_t device_cap, struct block_device* out_device);
 
-/* Close a session after releasing all of its buffers. */
-void block_device_close(struct block_device* device);
+/* Close a session after releasing all of its buffers, retaining failed handles for retry. */
+syscall_status_t block_device_close(struct block_device* device);
 
 /* Create a block root whose block zero is block_index in this device. */
 syscall_status_t block_device_slice(
@@ -139,8 +134,8 @@ syscall_status_t block_device_slice(
 syscall_status_t block_buffer_allocate(
 		const struct block_device* device, uint32_t size, struct block_buffer* out_buffer);
 
-/* Unmap and release a provider-owned buffer. */
-void block_buffer_release(const struct block_device* device, struct block_buffer* buffer);
+/* Unmap and release a provider-owned buffer, retaining failed handles for retry. */
+syscall_status_t block_buffer_release(const struct block_device* device, struct block_buffer* buffer);
 
 /* Read an arbitrary byte range, using scratch for partial device blocks. */
 syscall_status_t block_read(const struct block_device* device, struct block_buffer* destination,
