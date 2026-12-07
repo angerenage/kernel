@@ -8,8 +8,11 @@
 #include <base/syscall.h>
 #include <boot/info.h>
 
-/* Create the singleton modules-provider capability object. */
-void kernel_capability_boot_module_provider_init(void);
+/* Create the singleton modules-provider capability object and its immutable inventory state. */
+bool kernel_capability_boot_module_provider_init(void);
+
+/* Report whether a boot-module inventory was published successfully. */
+bool kernel_capability_boot_module_provider_available(void);
 
 /* Grant the modules-provider capability to a process. */
 cap_id_t kernel_capability_boot_module_provider_grant(process_id_t recipient);

@@ -1,6 +1,26 @@
 #include "../../kernel/src/capability/boot_module.h"
 #include "test_support.h"
 
+#define sched_yield host_sched_yield
+#include <thread_test.h>
+#undef sched_yield
+
+#define MODULE_GRANT_THREAD_COUNT 8u
+
+struct module_grant_context {
+	struct test_barrier* barrier;
+	process_id_t recipient;
+	cap_id_t cap;
+};
+
+static void* module_grant_worker(void* argument) {
+	struct module_grant_context* context = argument;
+
+	test_barrier_wait(context->barrier);
+	context->cap = kernel_capability_boot_module_grant(0u, context->recipient);
+	return NULL;
+}
+
 Test(kernel_capability_module, repeated_maps_share_one_physical_backing) {
 	struct kernel_capability_test_context ctx;
 	_Alignas(TEST_MAPPING_GRANULE) static uint8_t module_bytes[TEST_MAPPING_GRANULE];
@@ -9,19 +29,73 @@ Test(kernel_capability_module, repeated_maps_share_one_physical_backing) {
 	};
 	const struct module_map_request request = {.header = {.op = MODULE_OP_MAP}};
 	struct module_map_response response;
+	uint8_t mapped[TEST_MAPPING_GRANULE];
 	cap_id_t cap;
 	syscall_result_t result;
 
 	kernel_capability_test_begin(&ctx, "kernel-cap/module-shared-backing");
+	memset(module_bytes, 0xa5, sizeof(module_bytes));
+	for (size_t i = 0u; i < modules[0].size; i++) module_bytes[17u + i] = (uint8_t)(i + 1u);
 	boot_mock_set_modules(modules, 1u);
 	cap = kernel_capability_boot_module_grant(0u, process_pid(ctx.process));
 	cr_assert_neq(cap, CAP_ID_INVALID);
 	result = kernel_capability_test_call(cap, &request, sizeof(request), &response, sizeof(response));
 	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
 	cr_assert_eq(response.data_offset, 17u);
+	cr_assert_eq(address_space_copy_from(process_address_space(ctx.process), response.address, mapped, sizeof(mapped)),
+			ADDRESS_TRANSFER_OK);
+	for (size_t i = 0u; i < response.data_offset; i++) cr_assert_eq(mapped[i], 0u);
+	for (size_t i = 0u; i < modules[0].size; i++) cr_assert_eq(mapped[response.data_offset + i], (uint8_t)(i + 1u));
+	for (size_t i = response.data_offset + modules[0].size; i < sizeof(mapped); i++) cr_assert_eq(mapped[i], 0u);
+	memset(module_bytes + 17u, 0x5a, modules[0].size);
 	result = kernel_capability_test_call(cap, &request, sizeof(request), &response, sizeof(response));
 	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
 	cr_assert_eq(response.data_offset, 17u);
+	cr_assert_eq(address_space_copy_from(process_address_space(ctx.process),
+						 response.address + response.data_offset,
+						 mapped,
+						 modules[0].size),
+			ADDRESS_TRANSFER_OK);
+	for (size_t i = 0u; i < modules[0].size; i++) cr_assert_eq(mapped[i], (uint8_t)(i + 1u));
+	kernel_capability_test_end(&ctx);
+}
+
+Test(kernel_capability_module, concurrent_first_grants_share_inventory_and_routing_object) {
+	struct kernel_capability_test_context ctx;
+	_Alignas(TEST_MAPPING_GRANULE) static uint8_t module_bytes[TEST_MAPPING_GRANULE];
+	const struct boot_module modules[] = {
+		{.name = "concurrent.bin", .address = module_bytes + 7u, .size = 19u},
+	};
+	struct module_grant_context contexts[MODULE_GRANT_THREAD_COUNT];
+	pthread_t threads[MODULE_GRANT_THREAD_COUNT];
+	struct test_barrier barrier;
+	cap_object_id_t object_id = CAP_OBJECT_ID_INVALID;
+	size_t objects_before;
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/module-concurrent-publication");
+	boot_mock_set_modules(modules, 1u);
+	objects_before = capability_object_count();
+	test_barrier_init(&barrier, MODULE_GRANT_THREAD_COUNT);
+	for (size_t i = 0u; i < MODULE_GRANT_THREAD_COUNT; i++) {
+		contexts[i] = (struct module_grant_context){
+			.barrier = &barrier,
+			.recipient = process_pid(ctx.process),
+			.cap = CAP_ID_INVALID,
+		};
+		cr_assert_eq(pthread_create(&threads[i], NULL, module_grant_worker, &contexts[i]), 0);
+	}
+	for (size_t i = 0u; i < MODULE_GRANT_THREAD_COUNT; i++) {
+		struct capability* grant;
+
+		cr_assert_eq(pthread_join(threads[i], NULL), 0);
+		cr_assert_neq(contexts[i].cap, CAP_ID_INVALID);
+		grant = cap_acquire(contexts[i].cap);
+		cr_assert_not_null(grant);
+		if (object_id == CAP_OBJECT_ID_INVALID) object_id = grant->cap_object_id;
+		cr_assert_eq(grant->cap_object_id, object_id);
+		cap_release(grant);
+	}
+	cr_assert_eq(capability_object_count(), objects_before + 1u);
 	kernel_capability_test_end(&ctx);
 }
 

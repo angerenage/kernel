@@ -22,8 +22,8 @@
 void dt_mock_set_available(bool available);
 
 static cap_id_t init_resources(struct kernel_capability_test_context* ctx) {
-	kernel_capability_boot_module_provider_init();
-	kernel_capability_boot_resources_init();
+	cr_assert(kernel_capability_boot_module_provider_init());
+	cr_assert(kernel_capability_boot_resources_init());
 	kernel_capability_serial_init();
 	kernel_capability_loader_init();
 #if defined(IO_PORT_TEST)
@@ -35,9 +35,14 @@ static cap_id_t init_resources(struct kernel_capability_test_context* ctx) {
 
 Test(kernel_capability_resource, framebuffer_is_listed_only_when_available) {
 	struct kernel_capability_test_context ctx;
-	static uint8_t framebuffer_bytes[64];
+	_Alignas(TEST_MAPPING_GRANULE) static uint8_t framebuffer_bytes[TEST_MAPPING_GRANULE];
 	const struct boot_framebuffer framebuffer = {
 		.address = framebuffer_bytes, .width = 4u, .height = 4u, .pitch = 16u, .bpp = 32u
+	};
+	const struct mem_range framebuffer_range = {
+		.base = (uintptr_t)framebuffer_bytes,
+		.length = sizeof(framebuffer_bytes),
+		.type = MEM_RANGE_FRAMEBUFFER,
 	};
 	struct kernel_resources_list_request request = {
 		.header = {.op = KERNEL_RESOURCES_OP_LIST}, .offset = 0u, .capacity = 5u
@@ -49,6 +54,7 @@ Test(kernel_capability_resource, framebuffer_is_listed_only_when_available) {
 
 	kernel_capability_test_begin(&ctx, "kernel-cap/resources-framebuffer");
 	boot_mock_set_framebuffer(&framebuffer);
+	boot_mock_set_memory_map(&framebuffer_range, 1u);
 	root_cap = init_resources(&ctx);
 	cr_assert_neq(root_cap, CAP_ID_INVALID);
 	result = kernel_capability_test_call(root_cap, &request, sizeof(request), response, sizeof(response_storage));
@@ -59,6 +65,51 @@ Test(kernel_capability_resource, framebuffer_is_listed_only_when_available) {
 #if defined(IO_PORT_TEST)
 	cr_assert_eq(response->ids[3], KERNEL_RESOURCE_TYPE_IO_PORTS);
 #endif
+	kernel_capability_test_end(&ctx);
+}
+
+Test(kernel_capability_resource, boot_inventory_is_hidden_until_provider_publication) {
+	struct kernel_capability_test_context ctx;
+	_Alignas(TEST_MAPPING_GRANULE) static uint8_t framebuffer_bytes[TEST_MAPPING_GRANULE];
+	static const uint8_t module_bytes[] = {0x41u};
+	const struct boot_module modules[] = {
+		{.name = "one.bin", .address = (void*)module_bytes, .size = sizeof(module_bytes)},
+	};
+	const struct boot_framebuffer framebuffer = {
+		.address = framebuffer_bytes, .width = 4u, .height = 4u, .pitch = 16u, .bpp = 32u
+	};
+	const struct mem_range framebuffer_range = {
+		.base = (uintptr_t)framebuffer_bytes,
+		.length = sizeof(framebuffer_bytes),
+		.type = MEM_RANGE_FRAMEBUFFER,
+	};
+	const struct kernel_resources_list_request request = {
+		.header = {.op = KERNEL_RESOURCES_OP_LIST}, .offset = 0u, .capacity = 2u
+	};
+	uint8_t response_storage[sizeof(struct kernel_resources_list_response) + 2u * sizeof(enum kernel_resource_type)];
+	struct kernel_resources_list_response* response = (void*)response_storage;
+	cap_id_t root_cap;
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/resources-publication");
+	boot_mock_set_modules(modules, 1u);
+	boot_mock_set_framebuffer(&framebuffer);
+	boot_mock_set_memory_map(&framebuffer_range, 1u);
+	cr_assert(kernel_capability_resources_init());
+	root_cap = kernel_capability_resources_grant(process_pid(ctx.process));
+	cr_assert_neq(root_cap, CAP_ID_INVALID);
+	cr_assert_eq(
+			kernel_capability_test_call(root_cap, &request, sizeof(request), response, sizeof(response_storage)).status,
+			SYSCALL_STATUS_OK);
+	cr_assert_eq(response->total, 0u);
+
+	cr_assert(kernel_capability_boot_module_provider_init());
+	cr_assert(kernel_capability_boot_resources_init());
+	cr_assert_eq(
+			kernel_capability_test_call(root_cap, &request, sizeof(request), response, sizeof(response_storage)).status,
+			SYSCALL_STATUS_OK);
+	cr_assert_eq(response->total, 2u);
+	cr_assert_eq(response->ids[0], KERNEL_RESOURCE_TYPE_MODULES);
+	cr_assert_eq(response->ids[1], KERNEL_RESOURCE_TYPE_FRAMEBUFFER);
 	kernel_capability_test_end(&ctx);
 }
 
@@ -81,6 +132,7 @@ Test(kernel_capability_resource, empty_and_zero_capacity_lists_report_totals) {
 	cr_assert_eq(response.returned, 0u);
 
 	boot_mock_set_modules(modules, 1u);
+	cr_assert(kernel_capability_boot_module_provider_init());
 	result = kernel_capability_test_call(root_cap, &request, sizeof(request), &response, sizeof(response));
 	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
 	cr_assert_eq(response.total, 3u + IO_PORT_RESOURCE_EXTRA);

@@ -40,6 +40,7 @@ size_t kernel_capability_test_serial_bytes(void);
 
 void boot_mock_set_modules(const struct boot_module* modules, size_t count);
 void boot_mock_set_framebuffer(const struct boot_framebuffer* framebuffer);
+void boot_mock_set_memory_map(const struct mem_range* ranges, size_t count);
 void boot_mock_reset(void);
 
 void acpi_mock_reset(void);

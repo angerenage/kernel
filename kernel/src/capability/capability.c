@@ -60,7 +60,6 @@ bool kernel_capability_init(void) {
 #endif
 	kernel_capability_serial_init();
 	kernel_capability_loader_init();
-	kernel_capability_boot_module_provider_init();
-	kernel_capability_boot_resources_init();
+	if (!kernel_capability_boot_module_provider_init() || !kernel_capability_boot_resources_init()) return false;
 	return kernel_capability_resources_init();
 }

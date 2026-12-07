@@ -7,6 +7,7 @@
 
 static struct boot_module mock_boot_modules[16];
 static size_t mock_boot_module_count;
+static struct mem_range mock_memory_map[16];
 static struct boot_framebuffer mock_framebuffer;
 static bool mock_framebuffer_valid;
 static struct boot_info mock_boot_info;
@@ -25,12 +26,19 @@ void boot_mock_reset(void) {
 	mock_boot_module_count = 0;
 	mock_framebuffer = (struct boot_framebuffer){0};
 	mock_framebuffer_valid = false;
-	mock_boot_info = (struct boot_info){.modules = mock_boot_modules};
+	mock_boot_info = (struct boot_info){.modules = mock_boot_modules, .memory_map = mock_memory_map};
 }
 
 void boot_mock_set_framebuffer(const struct boot_framebuffer* framebuffer) {
 	mock_framebuffer_valid = framebuffer != NULL;
 	mock_framebuffer = framebuffer != NULL ? *framebuffer : (struct boot_framebuffer){0};
+}
+
+void boot_mock_set_memory_map(const struct mem_range* ranges, size_t count) {
+	if (count > 16u) count = 16u;
+	for (size_t i = 0u; i < count; i++) mock_memory_map[i] = ranges[i];
+	mock_boot_info.memory_map = mock_memory_map;
+	mock_boot_info.memory_map_count = count;
 }
 
 const struct boot_info* boot_info_get(void) {

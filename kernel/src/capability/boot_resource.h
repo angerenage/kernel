@@ -6,7 +6,7 @@
 #include <base/process.h>
 
 /* Create the singleton boot-time framebuffer capability object. */
-void kernel_capability_boot_resources_init(void);
+bool kernel_capability_boot_resources_init(void);
 
 /* Report whether a validated primary framebuffer is available. */
 bool kernel_capability_framebuffer_available(void);

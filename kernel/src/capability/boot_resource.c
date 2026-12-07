@@ -39,6 +39,25 @@ struct external_mapping_result {
 	size_t data_offset;
 };
 
+static bool physical_range_owned_by(uintptr_t base, size_t size, enum mem_range_type type) {
+	const struct boot_info* info = boot_info_get();
+	uintptr_t end;
+	bool covered = false;
+
+	if (info == NULL || info->memory_map == NULL || size == 0u || base > UINTPTR_MAX - size) return false;
+	end = base + size;
+	for (size_t i = 0u; i < info->memory_map_count; i++) {
+		const struct mem_range* range = &info->memory_map[i];
+		uintptr_t range_end;
+
+		if (range->length == 0u || range->base > UINTPTR_MAX - range->length) continue;
+		range_end = range->base + range->length;
+		if (base >= range->base && end <= range_end && range->type == type) covered = true;
+		if (base < range_end && range->base < end && range->type != type) return false;
+	}
+	return covered;
+}
+
 static bool external_mapping_layout(const void* address, size_t size, struct external_mapping_layout* out) {
 	uintptr_t virtual_address;
 	uintptr_t physical_address;
@@ -55,7 +74,7 @@ static bool external_mapping_layout(const void* address, size_t size, struct ext
 		return false;
 	}
 	out->mapping_size = mapped_size;
-	return mapped_size != 0u;
+	return mapped_size != 0u && physical_range_owned_by(out->physical_base, mapped_size, MEM_RANGE_FRAMEBUFFER);
 }
 
 static syscall_result_t external_mapping_create(const struct cap_request* req, const void* address, size_t size,
@@ -203,23 +222,22 @@ static syscall_result_t framebuffer_handler(const struct cap_request* req) {
 	}
 }
 
-void kernel_capability_boot_resources_init(void) {
+bool kernel_capability_boot_resources_init(void) {
 	framebuffer_object_id = cap_object_create_kernel(KERNEL_RESOURCE_TYPE_FRAMEBUFFER, framebuffer_handler, NULL);
+	return framebuffer_object_id != CAP_OBJECT_ID_INVALID;
 }
 
 bool kernel_capability_framebuffer_available(void) {
 	struct boot_framebuffer framebuffer;
 	size_t size;
 
-	return framebuffer_get(&framebuffer, &size);
+	struct external_mapping_layout layout;
+
+	return framebuffer_object_id != CAP_OBJECT_ID_INVALID && framebuffer_get(&framebuffer, &size) &&
+	       external_mapping_layout(framebuffer.address, size, &layout);
 }
 
 cap_id_t kernel_capability_framebuffer_grant(process_id_t recipient) {
-	struct boot_framebuffer framebuffer;
-	size_t size;
-
-	if (framebuffer_object_id == CAP_OBJECT_ID_INVALID || !framebuffer_get(&framebuffer, &size)) {
-		return CAP_ID_INVALID;
-	}
+	if (!kernel_capability_framebuffer_available()) return CAP_ID_INVALID;
 	return cap_create(framebuffer_object_id, recipient, CAP_CALL | CAP_READ | CAP_WRITE | CAP_MAP | CAP_DELEGATE, NULL);
 }

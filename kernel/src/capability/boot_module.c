@@ -25,11 +25,10 @@ static cap_object_id_t* boot_module_object_ids;
 static struct memory** boot_module_memories;
 static size_t boot_module_object_count;
 static cap_object_id_t boot_module_provider_object_id = CAP_OBJECT_ID_INVALID;
-static struct spinlock boot_module_memory_lock =
-		SPINLOCK_INIT_CLASS("boot_module_memory", SPINLOCK_ORDER_VADDR, SPINLOCK_FLAG_IRQSAVE);
+static struct spinlock boot_module_state_lock =
+		SPINLOCK_INIT_CLASS("boot_module_state", SPINLOCK_ORDER_VADDR, SPINLOCK_FLAG_IRQSAVE);
 
 struct boot_module_mapping_layout {
-	uintptr_t physical_base;
 	size_t data_offset;
 	size_t mapping_size;
 };
@@ -37,16 +36,13 @@ struct boot_module_mapping_layout {
 static bool boot_module_mapping_layout(
 		const struct boot_module* module, struct boot_module_mapping_layout* out_layout) {
 	uintptr_t module_address;
-	uintptr_t physical_address;
 	size_t mapped_size;
 	size_t granule = address_space_minimum_mapping_size(address_space_kernel());
 
 	if (module == NULL || out_layout == NULL || granule == 0u) return false;
 	module_address = (uintptr_t)module->address;
-	if (module_address < mm_info.direct_map_offset) return false;
-	physical_address = module_address - mm_info.direct_map_offset;
-	out_layout->physical_base = physical_address & ~(uintptr_t)(granule - 1u);
-	out_layout->data_offset = (size_t)(physical_address - out_layout->physical_base);
+	if (module_address < mm_info.direct_map_offset || module->size == 0u) return false;
+	out_layout->data_offset = (size_t)((module_address - mm_info.direct_map_offset) & (uintptr_t)(granule - 1u));
 	if (add_overflow_size(out_layout->data_offset, module->size, &mapped_size) ||
 			!align_up_size(mapped_size, granule, &mapped_size)) {
 		return false;
@@ -55,25 +51,104 @@ static bool boot_module_mapping_layout(
 	return mapped_size != 0u;
 }
 
-static cap_object_id_t* boot_module_id_slot(size_t module_index) {
-	if (boot_module_object_ids == NULL) {
-		size_t count = boot_module_count();
-		if (count == 0u || module_index >= count) return NULL;
+static bool boot_module_state_init(void) {
+	cap_object_id_t* ids;
+	struct memory** memories;
+	size_t count = boot_module_count();
+	struct irq_state state;
+	bool initialized;
 
-		cap_object_id_t* ids = calloc(count, sizeof(*boot_module_object_ids));
-		struct memory** memories = calloc(count, sizeof(*boot_module_memories));
-		if (ids == NULL || memories == NULL) {
-			free(ids);
-			free(memories);
-			return NULL;
-		}
+	if (count == 0u) return true;
+	state = spinlock_lock_irqsave(&boot_module_state_lock);
+	initialized = boot_module_object_ids != NULL && boot_module_memories != NULL && boot_module_object_count == count;
+	if (boot_module_object_ids != NULL || boot_module_memories != NULL) {
+		spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+		return initialized;
+	}
+	spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+	ids = calloc(count, sizeof(*ids));
+	memories = calloc(count, sizeof(*memories));
+	if (ids == NULL || memories == NULL) {
+		free(ids);
+		free(memories);
+		return false;
+	}
+	state = spinlock_lock_irqsave(&boot_module_state_lock);
+	if (boot_module_object_ids == NULL) {
 		boot_module_object_ids = ids;
 		boot_module_memories = memories;
 		boot_module_object_count = count;
+		ids = NULL;
+		memories = NULL;
 	}
+	spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+	free(ids);
+	free(memories);
+	state = spinlock_lock_irqsave(&boot_module_state_lock);
+	initialized = boot_module_object_count == count;
+	spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+	return initialized;
+}
 
-	if (module_index >= boot_module_object_count) return NULL;
-	return &boot_module_object_ids[module_index];
+static bool boot_module_object_id_get(size_t module_index, cap_object_id_t* out_object_id) {
+	struct irq_state state;
+
+	if (out_object_id == NULL) return false;
+	state = spinlock_lock_irqsave(&boot_module_state_lock);
+	if (module_index >= boot_module_object_count || boot_module_object_ids == NULL) {
+		spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+		return false;
+	}
+	*out_object_id = boot_module_object_ids[module_index];
+	spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+	return true;
+}
+
+static bool boot_module_object_id_publish(
+		size_t module_index, cap_object_id_t candidate, cap_object_id_t* out_object_id) {
+	struct irq_state state;
+
+	if (candidate == CAP_OBJECT_ID_INVALID || out_object_id == NULL) return false;
+	state = spinlock_lock_irqsave(&boot_module_state_lock);
+	if (module_index >= boot_module_object_count || boot_module_object_ids == NULL) {
+		spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+		return false;
+	}
+	if (boot_module_object_ids[module_index] == CAP_OBJECT_ID_INVALID) boot_module_object_ids[module_index] = candidate;
+	*out_object_id = boot_module_object_ids[module_index];
+	spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+	return true;
+}
+
+static struct memory* boot_module_memory_acquire(
+		size_t module_index, const struct boot_module* module, const struct boot_module_mapping_layout* layout) {
+	struct memory* candidate = NULL;
+	struct memory* memory = NULL;
+	struct irq_state state;
+
+	state = spinlock_lock_irqsave(&boot_module_state_lock);
+	if (module_index < boot_module_object_count && boot_module_memories != NULL &&
+			boot_module_memories[module_index] != NULL && memory_retain(boot_module_memories[module_index]))
+		memory = boot_module_memories[module_index];
+	spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+	if (memory != NULL) return memory;
+
+	if (!memory_create_anonymous(layout->mapping_size, &candidate) ||
+			!memory_write(candidate, layout->data_offset, module->address, module->size)) {
+		memory_release(candidate);
+		return NULL;
+	}
+	state = spinlock_lock_irqsave(&boot_module_state_lock);
+	if (module_index < boot_module_object_count && boot_module_memories != NULL) {
+		if (boot_module_memories[module_index] == NULL) {
+			boot_module_memories[module_index] = candidate;
+			candidate = NULL;
+		}
+		if (memory_retain(boot_module_memories[module_index])) memory = boot_module_memories[module_index];
+	}
+	spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+	memory_release(candidate);
+	return memory;
 }
 
 static syscall_result_t boot_module_info_handler(
@@ -113,22 +188,7 @@ static syscall_result_t boot_module_map_handler(
 		process_release(caller);
 		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
 	}
-	{
-		struct irq_state state = spinlock_lock_irqsave(&boot_module_memory_lock);
-		if (boot_module_memories != NULL && boot_module_memories[module_index] == NULL)
-			(void)memory_create_physical(
-					&(const struct memory_physical_request){
-						.physical_address = layout.physical_base,
-						.size = layout.mapping_size,
-						.memory_type = MEMORY_TYPE_NORMAL,
-						.external_cpu_accessible = true,
-					},
-					&boot_module_memories[module_index]);
-		if (boot_module_memories != NULL && boot_module_memories[module_index] != NULL &&
-				memory_retain(boot_module_memories[module_index]))
-			memory = boot_module_memories[module_index];
-		spinlock_unlock_irqrestore(&boot_module_memory_lock, state);
-	}
+	memory = boot_module_memory_acquire(module_index, module, &layout);
 	if (memory == NULL || !address_space_map(space,
 								  &(const struct address_space_mapping_request){
 									  .memory = memory,
@@ -337,40 +397,41 @@ syscall_result_t kernel_capability_boot_module_get(
 	return *out_module == NULL ? syscall_result_error(SYSCALL_STATUS_UNAVAILABLE, 0u) : syscall_result_ok(0u);
 }
 
-void kernel_capability_boot_module_provider_init(void) {
+bool kernel_capability_boot_module_provider_init(void) {
+	if (!boot_module_state_init()) return false;
 	boot_module_provider_object_id = cap_object_create_kernel(0u, boot_module_provider_handler, NULL);
+	return boot_module_provider_object_id != CAP_OBJECT_ID_INVALID;
+}
+
+bool kernel_capability_boot_module_provider_available(void) {
+	struct irq_state state;
+	size_t count = boot_module_count();
+	bool available;
+
+	state = spinlock_lock_irqsave(&boot_module_state_lock);
+	available = boot_module_provider_object_id != CAP_OBJECT_ID_INVALID && count != 0u &&
+	            boot_module_object_ids != NULL && boot_module_memories != NULL && boot_module_object_count == count;
+	spinlock_unlock_irqrestore(&boot_module_state_lock, state);
+	return available;
 }
 
 cap_id_t kernel_capability_boot_module_provider_grant(process_id_t recipient) {
-	if (boot_module_provider_object_id == CAP_OBJECT_ID_INVALID || boot_module_count() == 0u) {
-		return CAP_ID_INVALID;
-	}
+	if (!kernel_capability_boot_module_provider_available()) return CAP_ID_INVALID;
 	return cap_create(boot_module_provider_object_id, recipient, CAP_CALL | CAP_READ | CAP_DELEGATE, NULL);
 }
 
 cap_id_t kernel_capability_boot_module_grant(size_t module_index, process_id_t recipient) {
-	cap_object_id_t* slot;
 	cap_object_id_t object_id;
-	cap_id_t cap_id;
-	bool object_created = false;
+	cap_object_id_t candidate;
 
-	slot = boot_module_id_slot(module_index);
-	if (slot == NULL) return CAP_ID_INVALID;
-
-	object_id = *slot;
+	if (!boot_module_state_init()) return CAP_ID_INVALID;
+	if (!boot_module_object_id_get(module_index, &object_id)) return CAP_ID_INVALID;
 	if (object_id == CAP_OBJECT_ID_INVALID) {
 		const uint64_t raw_id = (uint64_t)module_index + 1u;
 		if (boot_module_get(module_index) == NULL) return CAP_ID_INVALID;
 
-		object_id = cap_object_create_kernel(raw_id, boot_module_handler, &object_created);
-		if (object_id == CAP_OBJECT_ID_INVALID) return CAP_ID_INVALID;
-		*slot = object_id;
+		candidate = cap_object_create_kernel(raw_id, boot_module_handler, NULL);
+		if (!boot_module_object_id_publish(module_index, candidate, &object_id)) return CAP_ID_INVALID;
 	}
-
-	cap_id = cap_create(object_id, recipient, CAP_READ | CAP_MAP | CAP_CALL, NULL);
-	if (cap_id == CAP_ID_INVALID && object_created) {
-		*slot = CAP_OBJECT_ID_INVALID;
-		(void)cap_object_destroy_with_id(object_id);
-	}
-	return cap_id;
+	return cap_create(object_id, recipient, CAP_READ | CAP_MAP | CAP_CALL, NULL);
 }
