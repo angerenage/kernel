@@ -7,7 +7,7 @@
 
 #include <criterion/criterion.h>
 
-#include "../userspace/programs/device_manager/src/device.h"
+#include "../src/device.h"
 
 static syscall_status_t validation_status;
 static bool validation_result;

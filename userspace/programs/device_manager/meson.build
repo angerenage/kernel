@@ -36,3 +36,16 @@ device_manager_elf = executable('device_manager.elf',
 )
 
 userspace_programs += device_manager_elf
+
+if get_option('tests')
+	hosted_test_suites += [{
+		'name': 'device_manager_state',
+		'sources': files(
+			'test/state.c',
+			'src/device.c',
+		),
+		'include_directories': [include_directories('../../include'), device_manager_include],
+		'link_target': 'base',
+		'suites': ['unit', 'userspace'],
+	}]
+endif

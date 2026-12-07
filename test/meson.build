@@ -1,8 +1,4 @@
 test_inc = include_directories('../include')
-device_manager_test_inc = include_directories(
-	'../userspace/include',
-	'../userspace/programs/device_manager/include',
-)
 userspace_stdio_test_inc = include_directories(
 	'../include/libc',
 	'../userspace/include',
@@ -675,16 +671,6 @@ test_suites = hosted_test_suites + [
 		'sources': files('platform/x86_64/paging_policy_test.c'),
 		'link_with': base_test_lib,
 		'suites': ['unit', 'platform'],
-	},
-	{
-		'name': 'device_manager_state',
-		'sources': files(
-			'device_manager_state_test.c',
-			'../userspace/programs/device_manager/src/device.c',
-		),
-		'link_with': base_test_lib,
-		'include_directories': [device_manager_test_inc],
-		'suites': ['unit', 'userspace'],
 	},
 	{
 		'name': 'userspace_stdio',
