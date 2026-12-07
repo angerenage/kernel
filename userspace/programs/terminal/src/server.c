@@ -177,38 +177,47 @@ static bool advertise_terminal(channel_id_t* out_endpoint, cap_id_t* out_activit
 		.major = TERMINAL_PROTOCOL_VERSION_MAJOR,
 		.service = TERMINAL_SERVICE_NAME,
 	};
-	struct self_info self;
+	struct self_info self = {
+		.self_cap = CAP_ID_INVALID,
+		.address_space_cap = CAP_ID_INVALID,
+		.main_thread_cap = CAP_ID_INVALID,
+	};
 	struct registry_call_result result;
 	cap_id_t service_cap = CAP_ID_INVALID;
 	syscall_status_t status;
+	bool advertised = false;
 
 	if (out_endpoint == NULL || out_activity == NULL) return false;
 	*out_endpoint = CHANNEL_ID_INVALID;
 	*out_activity = CAP_ID_INVALID;
 	status = process_self_info(&self);
-	if (status != SYSCALL_STATUS_OK || self.pid == PROCESS_PID_INVALID) return false;
+	if (status != SYSCALL_STATUS_OK || self.pid == PROCESS_PID_INVALID) goto cleanup;
 	status = channel_create(out_endpoint, out_activity);
-	if (status != SYSCALL_STATUS_OK) return false;
+	if (status != SYSCALL_STATUS_OK) goto cleanup;
 	status = cap_publish(*out_endpoint,
 			TERMINAL_SERVICE_OBJECT_ID,
 			self.pid,
 			TERMINAL_CLIENT_RIGHTS | CAP_MANAGE | CAP_DELEGATE_PEER,
 			&service_cap);
-	if (status != SYSCALL_STATUS_OK) goto fail;
+	if (status != SYSCALL_STATUS_OK) goto cleanup;
 	result = registry_advertise_with_rights(&selector,
 			TERMINAL_PROTOCOL_VERSION_MINOR,
 			service_cap,
 			TERMINAL_CLIENT_RIGHTS | CAP_MANAGE,
 			TERMINAL_CLIENT_RIGHTS);
-	if (result.status != REGISTRY_STATUS_OK || result.transport_status != SYSCALL_STATUS_OK) goto fail;
-	return true;
+	advertised = result.status == REGISTRY_STATUS_OK && result.transport_status == SYSCALL_STATUS_OK;
 
-fail:
-	if (service_cap != CAP_ID_INVALID) (void)cap_drop(service_cap);
-	(void)channel_destroy(*out_endpoint);
-	*out_endpoint = CHANNEL_ID_INVALID;
-	*out_activity = CAP_ID_INVALID;
-	return false;
+cleanup:
+	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
+	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
+	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (!advertised) {
+		if (service_cap != CAP_ID_INVALID) (void)cap_drop(service_cap);
+		if (*out_endpoint != CHANNEL_ID_INVALID) (void)channel_destroy(*out_endpoint);
+		*out_endpoint = CHANNEL_ID_INVALID;
+		*out_activity = CAP_ID_INVALID;
+	}
+	return advertised;
 }
 
 int terminal_server_run(struct terminal* terminal) {
