@@ -236,6 +236,13 @@ static bool output_value_valid(const struct input_output_descriptor* descriptor,
 	return value >= descriptor->logical_minimum && value <= descriptor->logical_maximum;
 }
 
+static bool wake_manager(struct input_manager* manager) {
+	struct signal_send_response response;
+
+	return signal_send(manager->activity_cap, 1u, 0u, 0u, 0u, SIGNAL_SEND_FLAG_COALESCE, &response) ==
+	       SYSCALL_STATUS_OK;
+}
+
 static bool dispatch_set_outputs(
 		struct input_manager* manager, const struct cap_request* call, const void* request_data) {
 	struct input_manager_set_outputs_request header;
@@ -274,8 +281,13 @@ static bool dispatch_set_outputs(
 			}
 		}
 	}
-	syscall_status_t status = input_set_outputs(source->input_cap, request->values, (size_t)request->count);
+	__atomic_store_n(&source->output_busy, true, __ATOMIC_RELEASE);
+	cap_id_t input_cap = source->input_cap;
 	input_manager_unlock(manager);
+	syscall_status_t status = input_set_outputs(input_cap, request->values, (size_t)request->count);
+	__atomic_store_n(&source->output_busy, false, __ATOMIC_RELEASE);
+	__atomic_store_n(&manager->registry_dirty, true, __ATOMIC_RELEASE);
+	if (!wake_manager(manager)) return false;
 	return reply(call, NULL, 0u, status);
 }
 

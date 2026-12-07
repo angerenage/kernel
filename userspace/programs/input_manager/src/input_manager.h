@@ -47,7 +47,9 @@ struct managed_input_source {
 	bool dirty;
 	bool dead;
 	bool stopping;
+	bool output_busy;
 	uint64_t identity_revision;
+	uint64_t quarantine_revision;
 };
 
 /* State shared by the serialized aggregation loop and capability server. */
@@ -65,6 +67,8 @@ struct input_manager {
 	bool registry_failed;
 	bool locked;
 	uint64_t registry_revision;
+	uint64_t quarantine_revision;
+	size_t quarantine_count;
 	uint64_t topology_generation;
 	uint64_t next_source_id;
 	uint64_t next_sequence;

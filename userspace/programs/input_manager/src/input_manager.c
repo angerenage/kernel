@@ -17,6 +17,7 @@
 #define INPUT_PROTOCOL_VERSION_MINOR 0u
 #define INPUT_MANAGER_PROTOCOL_VERSION_MAJOR 1u
 #define INPUT_MANAGER_PROTOCOL_VERSION_MINOR 0u
+#define INPUT_MANAGER_QUARANTINE_RETRY_DELAY_MS 1000u
 #define INPUT_MANAGER_REGISTRY_PAGE_SIZE 8u
 #define INPUT_MANAGER_DESCRIPTOR_PAGE_SIZE 64u
 
@@ -209,6 +210,25 @@ static void registry_waiter(void* opaque) {
 	}
 }
 
+static void quarantine_retry_thread(void* opaque) {
+	struct input_manager* manager = *(struct input_manager**)opaque;
+	for (;;) {
+		if (sleep_ms(INPUT_MANAGER_QUARANTINE_RETRY_DELAY_MS) != SYSCALL_STATUS_OK) {
+			__atomic_store_n(&manager->registry_failed, true, __ATOMIC_RELEASE);
+			(void)wake_manager(manager);
+			thread_exit(1u);
+		}
+		if (__atomic_load_n(&manager->quarantine_count, __ATOMIC_ACQUIRE) == 0u) continue;
+		if (__atomic_add_fetch(&manager->quarantine_revision, 1u, __ATOMIC_ACQ_REL) == 0u) {
+			__atomic_store_n(&manager->registry_failed, true, __ATOMIC_RELEASE);
+			(void)wake_manager(manager);
+			thread_exit(1u);
+		}
+		__atomic_store_n(&manager->registry_dirty, true, __ATOMIC_RELEASE);
+		if (!wake_manager(manager)) thread_exit(1u);
+	}
+}
+
 static void source_waiter(void* opaque) {
 	const struct source_waiter_argument* argument = opaque;
 	struct input_manager* manager = argument->manager;
@@ -261,6 +281,8 @@ static bool link_quarantine(struct input_manager* manager, struct managed_input_
 	source->quarantined = true;
 	source->seen = true;
 	source->identity_revision = __atomic_load_n(&manager->registry_revision, __ATOMIC_ACQUIRE);
+	source->quarantine_revision = __atomic_load_n(&manager->quarantine_revision, __ATOMIC_ACQUIRE);
+	__atomic_add_fetch(&manager->quarantine_count, 1u, __ATOMIC_ACQ_REL);
 	input_manager_lock(manager);
 	source->next = manager->sources;
 	manager->sources = source;
@@ -346,6 +368,8 @@ static bool deactivate_source(struct input_manager* manager, struct managed_inpu
 	source->quarantined = quarantine;
 	if (quarantine) {
 		source->identity_revision = __atomic_load_n(&manager->registry_revision, __ATOMIC_ACQUIRE);
+		source->quarantine_revision = __atomic_load_n(&manager->quarantine_revision, __ATOMIC_ACQUIRE);
+		__atomic_add_fetch(&manager->quarantine_count, 1u, __ATOMIC_ACQ_REL);
 		__atomic_store_n(&manager->registry_dirty, true, __ATOMIC_RELEASE);
 		printf("input manager: quarantined source %s\n", source->service.selector.service);
 	}
@@ -362,8 +386,10 @@ static void unlink_source(struct input_manager* manager, struct managed_input_so
 }
 
 static bool remove_source(struct input_manager* manager, struct managed_input_source* source) {
+	bool quarantined = source->quarantined;
 	bool success = deactivate_source(manager, source, false);
 	unlink_source(manager, source);
+	if (quarantined) __atomic_sub_fetch(&manager->quarantine_count, 1u, __ATOMIC_ACQ_REL);
 	return success;
 }
 
@@ -570,6 +596,7 @@ static bool reconcile_sources(struct input_manager* manager) {
 	size_t service_count;
 	bool retry;
 	uint64_t revision = __atomic_load_n(&manager->registry_revision, __ATOMIC_ACQUIRE);
+	uint64_t quarantine_revision = __atomic_load_n(&manager->quarantine_revision, __ATOMIC_ACQUIRE);
 	if (!enumerate_sources(&services, &service_count, &retry)) return false;
 	if (retry) {
 		__atomic_store_n(&manager->registry_dirty, true, __ATOMIC_RELEASE);
@@ -580,7 +607,18 @@ static bool reconcile_sources(struct input_manager* manager) {
 
 	for (size_t i = 0u; i < service_count; i++) {
 		struct managed_input_source* source = find_source(manager, &services[i].selector);
+		if (source != NULL && source->quarantined && source->quarantine_revision != quarantine_revision) {
+			if (!remove_source(manager, source)) {
+				free(services);
+				return false;
+			}
+			source = NULL;
+		}
 		if (source != NULL && !service_equal(&source->service, &services[i])) {
+			if (__atomic_load_n(&source->output_busy, __ATOMIC_ACQUIRE)) {
+				source->seen = true;
+				continue;
+			}
 			if (!remove_source(manager, source)) {
 				free(services);
 				return false;
@@ -595,6 +633,10 @@ static bool reconcile_sources(struct input_manager* manager) {
 			}
 			source->identity_revision = revision;
 			if (!same) {
+				if (__atomic_load_n(&source->output_busy, __ATOMIC_ACQUIRE)) {
+					source->seen = true;
+					continue;
+				}
 				if (!remove_source(manager, source)) {
 					free(services);
 					return false;
@@ -617,7 +659,9 @@ static bool reconcile_sources(struct input_manager* manager) {
 	struct managed_input_source* source = manager->sources;
 	while (source != NULL) {
 		struct managed_input_source* next = source->next;
-		if (!source->seen && !remove_source(manager, source)) return false;
+		if (!source->seen && !__atomic_load_n(&source->output_busy, __ATOMIC_ACQUIRE) &&
+				!remove_source(manager, source))
+			return false;
 		source = next;
 	}
 	return true;
@@ -723,6 +767,7 @@ static enum drain_result drain_source(struct input_manager* manager, struct mana
 static bool process_dirty_sources(struct input_manager* manager) {
 	for (struct managed_input_source* source = manager->sources; source != NULL; source = source->next) {
 		if (!source->active) continue;
+		if (__atomic_load_n(&source->output_busy, __ATOMIC_ACQUIRE)) continue;
 		if (__atomic_load_n(&source->dead, __ATOMIC_ACQUIRE)) {
 			if (!deactivate_source(manager, source, true)) return false;
 			continue;
@@ -758,6 +803,7 @@ bool input_manager_initialize(struct input_manager* manager) {
 	manager->next_sequence = 1u;
 	manager->next_frame = 1u;
 	manager->registry_revision = 1u;
+	manager->quarantine_revision = 1u;
 	manager->events = calloc(INPUT_MANAGER_EVENT_QUEUE_CAPACITY, sizeof(*manager->events));
 	if (manager->events == NULL) return false;
 
@@ -810,6 +856,15 @@ bool input_manager_initialize(struct input_manager* manager) {
 		syscall_status_t drop_status = cap_drop(registry_thread_cap);
 		if (status == SYSCALL_STATUS_OK) status = drop_status;
 	}
+	if (status == SYSCALL_STATUS_OK) {
+		struct input_manager* argument = manager;
+		status = process_spawn_detached_thread(manager->self_cap,
+				(uintptr_t)quarantine_retry_thread,
+				&argument,
+				sizeof(argument),
+				"input quarantine retry",
+				sizeof("input quarantine retry"));
+	}
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
@@ -833,8 +888,9 @@ int input_manager_run(struct input_manager* manager) {
 		if (__atomic_load_n(&manager->registry_dirty, __ATOMIC_ACQUIRE)) continue;
 		bool source_dirty = false;
 		for (struct managed_input_source* source = manager->sources; source != NULL; source = source->next) {
-			if (source->active && (__atomic_load_n(&source->dirty, __ATOMIC_ACQUIRE) ||
-										  __atomic_load_n(&source->dead, __ATOMIC_ACQUIRE))) {
+			if (source->active && !__atomic_load_n(&source->output_busy, __ATOMIC_ACQUIRE) &&
+					(__atomic_load_n(&source->dirty, __ATOMIC_ACQUIRE) ||
+							__atomic_load_n(&source->dead, __ATOMIC_ACQUIRE))) {
 				source_dirty = true;
 				break;
 			}
