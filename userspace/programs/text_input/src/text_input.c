@@ -44,6 +44,17 @@ static bool advertise(struct text_input* input) {
 	return true;
 }
 
+static bool withdraw_service(struct text_input* input) {
+	if (!input->advertised) return true;
+	struct registry_call_result result = registry_withdraw(&text_input_selector);
+	if (result.transport_status != SYSCALL_STATUS_OK ||
+			(result.status != REGISTRY_STATUS_OK && result.status != REGISTRY_STATUS_NOT_FOUND))
+		return false;
+	input->advertised = false;
+	RUNTIME_DEBUG_LOG("text input: withdrawn until a keyboard is available\n");
+	return true;
+}
+
 void text_input_lock(struct text_input* input) {
 	while (__atomic_test_and_set(&input->locked, __ATOMIC_ACQUIRE)) __asm__ volatile("" ::: "memory");
 }
@@ -406,7 +417,7 @@ static bool handle_event(struct text_input* input, const struct keyboard_event* 
 		if (keyboard != NULL && !publish_reset(input, keyboard->source_id, event->timestamp_ns)) return false;
 		remove_keyboard(input, event->keyboard_id);
 		RUNTIME_DEBUG_LOG("text input: removed keyboard %llu\n", (unsigned long long)event->keyboard_id);
-		return true;
+		return input->keyboards != NULL || withdraw_service(input);
 	}
 	case KEYBOARD_EVENT_RESET: {
 		struct keyboard_text_state* keyboard = ensure_keyboard(input, event->keyboard_id);
@@ -439,6 +450,7 @@ static enum drain_result drain_events(struct text_input* input) {
 			for (struct keyboard_text_state* keyboard = input->keyboards; keyboard != NULL; keyboard = keyboard->next)
 				if (!publish_reset(input, keyboard->source_id, timestamp_ns)) return DRAIN_RESULT_FAILED;
 			clear_keyboards(input);
+			if (!withdraw_service(input)) return DRAIN_RESULT_FAILED;
 			printf("text input: keyboard history gap; discarded composition state\n");
 		}
 		for (size_t i = 0u; i < page.returned; i++)
@@ -477,6 +489,7 @@ static enum service_result consume_service(struct text_input* input) {
 	input->keyboard_cursor = info.newest_sequence;
 	RUNTIME_DEBUG_LOG("text input: connected to keyboard controller with %s layout\n", input->layout.locale);
 	if (input->keyboards != NULL && !advertise(input)) return SERVICE_RESULT_FAILED;
+	if (input->keyboards == NULL && !withdraw_service(input)) return SERVICE_RESULT_FAILED;
 	for (;;) {
 		enum drain_result result = drain_events(input);
 		if (result == DRAIN_RESULT_FAILED) return SERVICE_RESULT_FAILED;
@@ -493,6 +506,7 @@ static bool disconnect(struct text_input* input) {
 	uint64_t timestamp_ns = timestamp_now();
 	for (struct keyboard_text_state* keyboard = input->keyboards; keyboard != NULL; keyboard = keyboard->next)
 		if (!publish_reset(input, keyboard->source_id, timestamp_ns)) success = false;
+	if (!withdraw_service(input)) success = false;
 	if (input->keyboard_signal_cap != CAP_ID_INVALID) (void)cap_drop(input->keyboard_signal_cap);
 	if (input->keyboard_cap != CAP_ID_INVALID) (void)cap_drop(input->keyboard_cap);
 	input->keyboard_signal_cap = CAP_ID_INVALID;
