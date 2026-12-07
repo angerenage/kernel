@@ -500,16 +500,14 @@ static bool dispatch_begin_foreground(struct tty_session* session, const struct 
 	if (!pause_and_discard_input(session)) return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
 
 	session_lock(session);
-	bool success = reply(call, NULL, 0u, SYSCALL_STATUS_OK);
-	if (success) {
-		reject_pending_reads(session);
-		(void)discard_input(session);
-		session->foreground_pid = request.process_id;
-		session->foreground_interrupt_pending = false;
-	}
+	reject_pending_reads(session);
+	(void)discard_input(session);
+	session->foreground_pid = request.process_id;
+	session->foreground_interrupt_pending = false;
 	session->input_paused = false;
 	session_unlock(session);
-	return success && notify_input_space(session);
+	if (!notify_input_space(session)) return false;
+	return reply(call, NULL, 0u, SYSCALL_STATUS_OK);
 }
 
 /* Install the process-control capability after the selected child starts. */
@@ -562,24 +560,21 @@ static bool dispatch_restore_foreground(struct tty_session* session, const struc
 	if (!pause_and_discard_input(session)) return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
 
 	session_lock(session);
-	bool success = reply(call, NULL, 0u, SYSCALL_STATUS_OK);
-	if (success) {
-		reject_pending_reads(session);
-		(void)discard_input(session);
-		process_cap = session->foreground_process_cap;
-		session->foreground_process_cap = CAP_ID_INVALID;
-		session->foreground_pid = PROCESS_PID_INVALID;
-		session->foreground_interrupt_pending = false;
-		if (session->busy_process_cap == process_cap) {
-			session->retired_process_cap = process_cap;
-			process_cap = CAP_ID_INVALID;
-		}
+	reject_pending_reads(session);
+	(void)discard_input(session);
+	process_cap = session->foreground_process_cap;
+	session->foreground_process_cap = CAP_ID_INVALID;
+	session->foreground_pid = PROCESS_PID_INVALID;
+	session->foreground_interrupt_pending = false;
+	if (session->busy_process_cap == process_cap) {
+		session->retired_process_cap = process_cap;
+		process_cap = CAP_ID_INVALID;
 	}
 	session->input_paused = false;
 	session_unlock(session);
-	if (success && !drop_process_capability(process_cap))
-		printf("tty session: foreground process capability drop failed\n");
-	return success && notify_input_space(session);
+	if (!drop_process_capability(process_cap)) printf("tty session: foreground process capability drop failed\n");
+	if (!notify_input_space(session)) return false;
+	return reply(call, NULL, 0u, SYSCALL_STATUS_OK);
 }
 
 /* Decode and dispatch one request to the session object. */
