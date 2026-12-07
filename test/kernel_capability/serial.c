@@ -30,3 +30,26 @@ Test(kernel_capability_serial, call_right_does_not_implicitly_grant_serial_write
 
 	kernel_capability_test_end(&ctx);
 }
+
+Test(kernel_capability_serial, unavailable_console_is_hidden_and_write_failure_is_reported) {
+	struct kernel_capability_test_context ctx;
+	const char payload[] = "bounded-write";
+	cap_id_t cap;
+	syscall_result_t result;
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/serial-availability");
+	kernel_capability_test_serial_set_available(false);
+	kernel_capability_serial_init();
+	cr_assert_not(kernel_capability_serial_available());
+	cr_assert_eq(kernel_capability_serial_grant(process_pid(ctx.process)), CAP_ID_INVALID);
+
+	kernel_capability_test_serial_set_available(true);
+	cr_assert(kernel_capability_serial_available());
+	cap = kernel_capability_serial_grant(process_pid(ctx.process));
+	cr_assert_neq(cap, CAP_ID_INVALID);
+	kernel_capability_test_serial_set_write_result(false);
+	result = kernel_capability_test_call(cap, payload, sizeof(payload), NULL, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_UNAVAILABLE);
+	cr_assert_eq(kernel_capability_test_serial_bytes(), 0u);
+	kernel_capability_test_end(&ctx);
+}

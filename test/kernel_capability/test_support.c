@@ -8,6 +8,8 @@
 #include "../../kernel/src/syscall/capability.h"
 
 static size_t serial_bytes;
+static bool serial_available;
+static bool serial_write_result;
 static cap_object_id_t loader_object_id = CAP_OBJECT_ID_INVALID;
 
 static syscall_result_t loader_test_handler(const struct cap_request* request) {
@@ -28,25 +30,40 @@ cap_id_t kernel_capability_loader_grant(process_id_t recipient) {
 	return cap_create(loader_object_id, recipient, CAP_CALL | CAP_DELEGATE, NULL);
 }
 
-void hal_serial_init(void) {
+bool hal_serial_init(void) {
+	return serial_available;
 }
 
-void hal_serial_write_char(char ch) {
-	(void)ch;
-	serial_bytes++;
+bool hal_serial_available(void) {
+	return serial_available;
 }
 
-void hal_serial_write(const char* data, size_t length) {
-	if (data == NULL) return;
+bool hal_serial_write_char(char ch) {
+	return hal_serial_write(&ch, 1u);
+}
+
+bool hal_serial_write(const char* data, size_t length) {
+	if (data == NULL || !serial_available || !serial_write_result) return false;
 	serial_bytes += length;
+	return true;
 }
 
 void kernel_capability_test_serial_reset(void) {
 	serial_bytes = 0u;
+	serial_available = true;
+	serial_write_result = true;
 }
 
 size_t kernel_capability_test_serial_bytes(void) {
 	return serial_bytes;
+}
+
+void kernel_capability_test_serial_set_available(bool available) {
+	serial_available = available;
+}
+
+void kernel_capability_test_serial_set_write_result(bool result) {
+	serial_write_result = result;
 }
 
 void kernel_capability_test_begin(struct kernel_capability_test_context* ctx, const char* name) {

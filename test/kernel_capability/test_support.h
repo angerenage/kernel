@@ -37,6 +37,8 @@ void kernel_capability_test_end(struct kernel_capability_test_context* ctx);
 
 void kernel_capability_test_serial_reset(void);
 size_t kernel_capability_test_serial_bytes(void);
+void kernel_capability_test_serial_set_available(bool available);
+void kernel_capability_test_serial_set_write_result(bool result);
 
 void boot_mock_set_modules(const struct boot_module* modules, size_t count);
 void boot_mock_set_framebuffer(const struct boot_framebuffer* framebuffer);

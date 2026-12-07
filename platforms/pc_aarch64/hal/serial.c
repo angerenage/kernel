@@ -31,6 +31,7 @@
 #define PL011_CR_UARTEN (1u << 0)
 #define PL011_CR_TXE (1u << 8)
 #define SERIAL_EMERGENCY_POLL_LIMIT 1000000u
+#define SERIAL_NORMAL_POLL_LIMIT 1000000u
 
 #define AARCH64_TT_DESC_VALID (1ull << 0)
 #define AARCH64_TT_DESC_TABLE (1ull << 1)
@@ -46,6 +47,7 @@ static struct dt_node serial_dt_node = DT_NODE_INVALID;
 static bool serial_from_acpi;
 static bool serial_ready;
 static bool serial_emergency_active;
+static bool serial_normal_lock;
 static bool serial_identity_mapped;
 static bool serial_direct_mapped;
 
@@ -227,42 +229,74 @@ static inline void serial_relax(void) {
 	__asm__ volatile("" ::: "memory");
 }
 
-static inline void pl011_wait_tx_ready(void) {
-	while ((pl011_read(PL011_FR) & PL011_FR_TXFF) != 0) {
+static bool serial_lock_acquire(void) {
+	for (size_t attempt = 0u; attempt < SERIAL_NORMAL_POLL_LIMIT; attempt++) {
+		bool expected = false;
+		if (__atomic_compare_exchange_n(
+					&serial_normal_lock, &expected, true, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+			return true;
 		serial_relax();
 	}
+	return false;
 }
 
-void hal_serial_init(void) {
-	volatile uint32_t* regs = pl011_regs();
-	if (__atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE) || regs == NULL) {
-		return;
-	}
+static void serial_lock_release(void) {
+	__atomic_store_n(&serial_normal_lock, false, __ATOMIC_RELEASE);
+}
+
+static bool serial_initialize_locked(void) {
+	volatile uint32_t* regs;
+	if (__atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE)) return true;
+	regs = pl011_regs();
+	if (regs == NULL) return false;
 
 	pl011_write(PL011_CR, pl011_read(PL011_CR) | PL011_CR_UARTEN | PL011_CR_TXE);
 
 	__atomic_store_n(&serial_ready, true, __ATOMIC_RELEASE);
+	return true;
 }
 
-void hal_serial_write_char(char ch) {
-	if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE)) return;
-	if (!__atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE)) {
-		hal_serial_init();
-	}
+bool hal_serial_init(void) {
+	bool result;
 
-	if (!__atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE)) {
-		return;
-	}
-
-	pl011_wait_tx_ready();
-	if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE)) return;
-	pl011_write(PL011_DR, (uint32_t)(uint8_t)ch);
+	if (!serial_lock_acquire()) return false;
+	result = !__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE) && serial_initialize_locked();
+	serial_lock_release();
+	return result;
 }
 
-void hal_serial_write(const char* data, size_t length) {
-	for (size_t i = 0; i < length; i++) {
-		hal_serial_write_char(data[i]);
+bool hal_serial_available(void) {
+	return __atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE);
+}
+
+static bool pl011_wait_tx_ready(void) {
+	for (size_t attempt = 0u; attempt < SERIAL_NORMAL_POLL_LIMIT; attempt++) {
+		if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE)) return false;
+		if ((pl011_read(PL011_FR) & PL011_FR_TXFF) == 0u) return true;
+		serial_relax();
 	}
+	return false;
+}
+
+bool hal_serial_write(const char* data, size_t length) {
+	bool result = false;
+
+	if (data == NULL && length != 0u) return false;
+	if (!serial_lock_acquire()) return false;
+	if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE) || !serial_initialize_locked()) goto out;
+	for (size_t i = 0u; i < length; i++) {
+		if (!pl011_wait_tx_ready()) goto out;
+		if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE)) goto out;
+		pl011_write(PL011_DR, (uint32_t)(uint8_t)data[i]);
+	}
+	result = true;
+out:
+	serial_lock_release();
+	return result;
+}
+
+bool hal_serial_write_char(char ch) {
+	return hal_serial_write(&ch, 1u);
 }
 
 static bool serial_emergency_write_char(volatile uint32_t* regs, char ch) {

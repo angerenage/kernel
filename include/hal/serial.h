@@ -8,13 +8,16 @@
  */
 
 /* Initialize the boot console if the current platform exposes one. Safe to call more than once. */
-void hal_serial_init(void);
+bool hal_serial_init(void);
 
-/* Transmit one character, lazily initializing the console if needed. */
-void hal_serial_write_char(char ch);
+/* Report whether normal writes can use an initialized console. */
+bool hal_serial_available(void);
 
-/* Transmit an arbitrary byte range in order. */
-void hal_serial_write(const char* data, size_t length);
+/* Transmit one character within the normal bounded and serialized path. */
+bool hal_serial_write_char(char ch);
+
+/* Transmit an arbitrary byte range without interleaving another normal writer. */
+bool hal_serial_write(const char* data, size_t length);
 
 /* Transmit crash output without initialization, mapping, locking, or unbounded polling. */
 bool hal_serial_write_emergency(const char* data, size_t length);

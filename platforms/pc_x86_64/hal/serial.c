@@ -12,6 +12,7 @@
 
 #define LEGACY_COM1_BASE 0x3f8u
 #define SERIAL_EMERGENCY_POLL_LIMIT 1000000u
+#define SERIAL_NORMAL_POLL_LIMIT 1000000u
 
 #define ACPI_SPCR_INTERFACE_TYPE_OFFSET 36u
 #define ACPI_SPCR_GAS_OFFSET 40u
@@ -21,6 +22,7 @@
 
 static bool serial_ready;
 static bool serial_emergency_active;
+static bool serial_normal_lock;
 static uint16_t serial_port;
 static bool serial_from_acpi;
 
@@ -55,8 +57,28 @@ static inline bool serial_transmit_empty(void) {
 	return (inb((uint16_t)(serial_port + 5u)) & 0x20u) != 0;
 }
 
-void hal_serial_init(void) {
-	if (__atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE) || !serial_discover()) return;
+static inline void serial_relax(void) {
+	__asm__ volatile("pause");
+}
+
+static bool serial_lock_acquire(void) {
+	for (size_t attempt = 0u; attempt < SERIAL_NORMAL_POLL_LIMIT; attempt++) {
+		bool expected = false;
+		if (__atomic_compare_exchange_n(
+					&serial_normal_lock, &expected, true, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+			return true;
+		serial_relax();
+	}
+	return false;
+}
+
+static void serial_lock_release(void) {
+	__atomic_store_n(&serial_normal_lock, false, __ATOMIC_RELEASE);
+}
+
+static bool serial_initialize_locked(void) {
+	if (__atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE)) return true;
+	if (!serial_discover()) return false;
 
 	if (!serial_from_acpi) {
 		outb((uint16_t)(serial_port + 1u), 0x00); // Disable interrupts.
@@ -69,30 +91,50 @@ void hal_serial_init(void) {
 	}
 
 	__atomic_store_n(&serial_ready, true, __ATOMIC_RELEASE);
+	return true;
 }
 
-void hal_serial_write_char(char ch) {
-	if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE)) return;
-	if (!__atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE)) {
-		hal_serial_init();
-	}
+bool hal_serial_init(void) {
+	bool result;
 
-	if (!__atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE)) {
-		return;
-	}
-
-	while (!serial_transmit_empty()) {
-		__asm__ volatile("pause");
-	}
-	if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE)) return;
-
-	outb(serial_port, (uint8_t)ch);
+	if (!serial_lock_acquire()) return false;
+	result = !__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE) && serial_initialize_locked();
+	serial_lock_release();
+	return result;
 }
 
-void hal_serial_write(const char* data, size_t length) {
-	for (size_t i = 0; i < length; i++) {
-		hal_serial_write_char(data[i]);
+bool hal_serial_available(void) {
+	return __atomic_load_n(&serial_ready, __ATOMIC_ACQUIRE);
+}
+
+static bool serial_wait_tx_ready(void) {
+	for (size_t attempt = 0u; attempt < SERIAL_NORMAL_POLL_LIMIT; attempt++) {
+		if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE)) return false;
+		if (serial_transmit_empty()) return true;
+		serial_relax();
 	}
+	return false;
+}
+
+bool hal_serial_write(const char* data, size_t length) {
+	bool result = false;
+
+	if (data == NULL && length != 0u) return false;
+	if (!serial_lock_acquire()) return false;
+	if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE) || !serial_initialize_locked()) goto out;
+	for (size_t i = 0u; i < length; i++) {
+		if (!serial_wait_tx_ready()) goto out;
+		if (__atomic_load_n(&serial_emergency_active, __ATOMIC_ACQUIRE)) goto out;
+		outb(serial_port, (uint8_t)data[i]);
+	}
+	result = true;
+out:
+	serial_lock_release();
+	return result;
+}
+
+bool hal_serial_write_char(char ch) {
+	return hal_serial_write(&ch, 1u);
 }
 
 static bool serial_emergency_write_char(char ch) {
@@ -101,7 +143,7 @@ static bool serial_emergency_write_char(char ch) {
 			outb(serial_port, (uint8_t)ch);
 			return true;
 		}
-		__asm__ volatile("pause");
+		serial_relax();
 	}
 	return false;
 }

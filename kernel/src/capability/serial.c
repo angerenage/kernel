@@ -18,19 +18,21 @@ static syscall_result_t serial_handler(const struct cap_request* req) {
 	if (req->request_size > CAP_MAX_REQUEST_SIZE) {
 		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
 	}
-	hal_serial_write((const char*)req->request, req->request_size);
+	if (!hal_serial_write((const char*)req->request, req->request_size))
+		return syscall_result_error(SYSCALL_STATUS_UNAVAILABLE, 0u);
 	return syscall_result_ok(0u);
 }
 
 void kernel_capability_serial_init(void) {
+	(void)hal_serial_init();
 	serial_object_id = cap_object_create_kernel(0u, serial_handler, NULL);
 }
 
 bool kernel_capability_serial_available(void) {
-	return serial_object_id != CAP_OBJECT_ID_INVALID;
+	return serial_object_id != CAP_OBJECT_ID_INVALID && hal_serial_available();
 }
 
 cap_id_t kernel_capability_serial_grant(process_id_t target) {
-	if (serial_object_id == CAP_OBJECT_ID_INVALID) return CAP_ID_INVALID;
+	if (!kernel_capability_serial_available()) return CAP_ID_INVALID;
 	return cap_create(serial_object_id, target, CAP_WRITE | CAP_CALL | CAP_DELEGATE | CAP_DELEGATE_PEER, NULL);
 }

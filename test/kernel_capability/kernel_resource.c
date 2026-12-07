@@ -113,6 +113,35 @@ Test(kernel_capability_resource, boot_inventory_is_hidden_until_provider_publica
 	kernel_capability_test_end(&ctx);
 }
 
+Test(kernel_capability_resource, serial_is_listed_only_with_an_initialized_console) {
+	struct kernel_capability_test_context ctx;
+	const struct kernel_resources_list_request request = {
+		.header = {.op = KERNEL_RESOURCES_OP_LIST}, .offset = 0u, .capacity = 3u
+	};
+	uint8_t response_storage[sizeof(struct kernel_resources_list_response) + 3u * sizeof(enum kernel_resource_type)];
+	struct kernel_resources_list_response* response = (void*)response_storage;
+	cap_id_t root_cap;
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/resources-serial-availability");
+	kernel_capability_test_serial_set_available(false);
+	root_cap = init_resources(&ctx);
+	cr_assert_neq(root_cap, CAP_ID_INVALID);
+	cr_assert_eq(
+			kernel_capability_test_call(root_cap, &request, sizeof(request), response, sizeof(response_storage)).status,
+			SYSCALL_STATUS_OK);
+	cr_assert_eq(response->total, 1u + IO_PORT_RESOURCE_EXTRA);
+	cr_assert_eq(response->ids[0], KERNEL_RESOURCE_TYPE_LOADER);
+
+	kernel_capability_test_serial_set_available(true);
+	cr_assert_eq(
+			kernel_capability_test_call(root_cap, &request, sizeof(request), response, sizeof(response_storage)).status,
+			SYSCALL_STATUS_OK);
+	cr_assert_eq(response->total, 2u + IO_PORT_RESOURCE_EXTRA);
+	cr_assert_eq(response->ids[0], KERNEL_RESOURCE_TYPE_SERIAL);
+	cr_assert_eq(response->ids[1], KERNEL_RESOURCE_TYPE_LOADER);
+	kernel_capability_test_end(&ctx);
+}
+
 Test(kernel_capability_resource, empty_and_zero_capacity_lists_report_totals) {
 	struct kernel_capability_test_context ctx;
 	const struct boot_module modules[] = {{.name = "one.bin", .size = 1u}};
