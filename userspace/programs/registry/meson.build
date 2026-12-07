@@ -1,8 +1,8 @@
 registry_elf = executable('registry.elf',
 	sources : files(
-		'main.c',
-		'registry.c',
-		'server.c',
+		'src/main.c',
+		'src/registry.c',
+		'src/server.c',
 	),
 	c_args : userspace_c_args,
 	include_directories : userspace_inc,
