@@ -160,21 +160,6 @@ endif
 
 test_suites = hosted_test_suites + [
 	{
-		'name': 'loader_lifecycle',
-		'sources': files(
-			'loader/lifecycle.c',
-			'../userspace/programs/loader/lifecycle.c',
-			'../userspace/programs/loader/load_plan.c',
-			'../userspace/programs/loader/lib/program.c',
-		),
-		'link_with': base_test_lib,
-		'include_directories': [
-			include_directories('../userspace/include'),
-			include_directories('../userspace/programs/loader/include'),
-		],
-		'suites': ['unit', 'userspace'],
-	},
-	{
 		'name': 'crash_qr',
 		'sources': files(
 			'crash/qr.c',

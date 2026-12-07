@@ -14,7 +14,14 @@ loader_dep = declare_dependency(
 )
 
 loader_elf = executable('loader.elf',
-	sources : files('main.c', 'elf64.c', 'lifecycle.c', 'load.c', 'load_plan.c', 'server.c'),
+	sources : files(
+		'src/main.c',
+		'src/elf64.c',
+		'src/lifecycle.c',
+		'src/load.c',
+		'src/load_plan.c',
+		'src/server.c'
+	),
 	c_args : userspace_c_args,
 	include_directories : [userspace_inc, loader_include],
 	link_whole : userspace_crt,
@@ -25,3 +32,18 @@ loader_elf = executable('loader.elf',
 )
 
 userspace_programs += loader_elf
+
+if get_option('tests')
+	hosted_test_suites += [{
+		'name': 'loader_lifecycle',
+		'sources': files(
+			'test/lifecycle.c',
+			'src/lifecycle.c',
+			'src/load_plan.c',
+			'lib/program.c',
+		),
+		'include_directories': [include_directories('../../include'), loader_include],
+		'link_target': 'base',
+		'suites': ['unit', 'userspace'],
+	}]
+endif

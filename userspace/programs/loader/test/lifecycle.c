@@ -1,4 +1,4 @@
-#include "../../userspace/programs/loader/lifecycle.h"
+#include "../src/lifecycle.h"
 
 #include <pthread.h>
 #include <sched.h>
@@ -14,7 +14,7 @@
 
 #include <criterion/criterion.h>
 
-#include "../../userspace/programs/loader/load_plan.h"
+#include "../src/load_plan.h"
 
 static syscall_status_t conditional_status;
 static syscall_status_t terminal_status;
