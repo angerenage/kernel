@@ -7,10 +7,9 @@
 
 int main(int argc, char** argv, size_t capc, const cap_id_t* capv) {
 	struct input_manager manager;
-	(void)argc;
 	(void)argv;
-	if (capc != 0u || capv != NULL) {
-		printf("input manager: unexpected startup capabilities\n");
+	if (argc != 0 || capc != 0u || capv != NULL) {
+		printf("input manager: invalid startup arguments\n");
 		return 1;
 	}
 	if (!input_manager_initialize(&manager)) {

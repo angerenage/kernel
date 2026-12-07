@@ -7,10 +7,9 @@
 
 int main(int argc, char** argv, size_t capc, const cap_id_t* capv) {
 	static struct keyboard_controller controller;
-	(void)argc;
 	(void)argv;
-	if (capc != 0u || capv != NULL) {
-		printf("keyboard controller: unexpected startup capabilities\n");
+	if (argc != 0 || capc != 0u || capv != NULL) {
+		printf("keyboard controller: invalid startup arguments\n");
 		return 1;
 	}
 	if (!keyboard_controller_initialize(&controller)) {
