@@ -75,7 +75,7 @@ syscall_status_t kernel_resource_acquire(
 		.header = {.op = KERNEL_RESOURCES_OP_ACQUIRE},
 		.id = id,
 	};
-	struct kernel_resource_acquire_response response;
+	struct kernel_resource_acquire_response response = {.cap = CAP_ID_INVALID};
 	syscall_result_t result;
 
 	if (kernel_resources_cap == CAP_ID_INVALID) {
@@ -90,11 +90,13 @@ syscall_status_t kernel_resource_acquire(
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(out_cap);
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	}
+	*out_cap = CAP_ID_INVALID;
 
 	result = cap_call_syscall(kernel_resources_cap, &request, sizeof(request), &response, sizeof(response));
 	RUNTIME_DIAGNOSTIC_OPERATION_RESULT(KERNEL_RESOURCES_OP_ACQUIRE, result);
 	if (result.status != SYSCALL_STATUS_OK) return result.status;
 	if (result.value != sizeof(response) || response.cap == CAP_ID_INVALID) {
+		if (response.cap != CAP_ID_INVALID) (void)cap_drop(response.cap);
 		RUNTIME_DIAGNOSTIC_INVALID_STATE("KERNEL_RESOURCES_OP_ACQUIRE returned an invalid response");
 		return SYSCALL_STATUS_FAILED;
 	}

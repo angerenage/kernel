@@ -19,6 +19,7 @@ static bool module_provider_entry_valid(const struct module_provider_entry* entr
 syscall_status_t module_resolve(cap_id_t modules_provider_cap, const char* name, size_t name_length,
 		struct module_provider_resolve_response* out_module) {
 	struct module_provider_resolve_request* request;
+	struct module_provider_resolve_response response = {.cap = CAP_ID_INVALID};
 	syscall_result_t result;
 	size_t request_size;
 
@@ -38,6 +39,7 @@ syscall_status_t module_resolve(cap_id_t modules_provider_cap, const char* name,
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(out_module);
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	}
+	*out_module = (struct module_provider_resolve_response){.cap = CAP_ID_INVALID};
 	if (add_overflow_size(sizeof(*request), name_length, &request_size) || request_size > CAP_MAX_REQUEST_SIZE) {
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(name_length);
 		return SYSCALL_STATUS_BAD_ARGUMENT;
@@ -49,15 +51,16 @@ syscall_status_t module_resolve(cap_id_t modules_provider_cap, const char* name,
 		.name_size = name_length,
 	};
 	memcpy(request + 1, name, name_length);
-	result = cap_call_syscall(modules_provider_cap, request, request_size, out_module, sizeof(*out_module));
+	result = cap_call_syscall(modules_provider_cap, request, request_size, &response, sizeof(response));
 	free(request);
 	RUNTIME_DIAGNOSTIC_OPERATION_RESULT(MODULE_PROVIDER_OP_RESOLVE, result);
 	if (result.status != SYSCALL_STATUS_OK) return result.status;
-	if (result.value != sizeof(*out_module) || out_module->id == MODULE_ID_INVALID ||
-			out_module->cap == CAP_ID_INVALID) {
+	if (result.value != sizeof(response) || response.id == MODULE_ID_INVALID || response.cap == CAP_ID_INVALID) {
+		if (response.cap != CAP_ID_INVALID) (void)cap_drop(response.cap);
 		RUNTIME_DIAGNOSTIC_INVALID_STATE("MODULE_PROVIDER_OP_RESOLVE returned an invalid response");
 		return SYSCALL_STATUS_FAILED;
 	}
+	*out_module = response;
 	return SYSCALL_STATUS_OK;
 }
 
@@ -135,7 +138,7 @@ syscall_status_t module_get_info(cap_id_t module_cap, struct module_info_respons
 
 syscall_status_t module_map(cap_id_t module_cap, struct module_map_response* out_mapping) {
 	const struct module_map_request request = {.header = {.op = MODULE_OP_MAP}};
-	struct module_map_response response;
+	struct module_map_response response = {.mapping_cap = CAP_ID_INVALID};
 	syscall_result_t result;
 
 	if (module_cap == CAP_ID_INVALID) {
@@ -146,15 +149,18 @@ syscall_status_t module_map(cap_id_t module_cap, struct module_map_response* out
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(out_mapping);
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	}
+	*out_mapping = (struct module_map_response){.mapping_cap = CAP_ID_INVALID};
 	result = cap_call_syscall(module_cap, &request, sizeof(request), &response, sizeof(response));
 	RUNTIME_DIAGNOSTIC_OPERATION_RESULT(MODULE_OP_MAP, result);
 	if (result.status != SYSCALL_STATUS_OK) return result.status;
 	if (result.value != sizeof(response)) {
+		if (response.mapping_cap != CAP_ID_INVALID) (void)cap_drop(response.mapping_cap);
 		RUNTIME_DIAGNOSTIC_NAMED_VALUE("MODULE_OP_MAP returned invalid response size", "response_size", result.value);
 		return SYSCALL_STATUS_FAILED;
 	}
 	if (response.mapping_cap == CAP_ID_INVALID || response.address == 0u || response.mapping_size == 0u ||
 			response.data_offset >= response.mapping_size) {
+		if (response.mapping_cap != CAP_ID_INVALID) (void)cap_drop(response.mapping_cap);
 		RUNTIME_DIAGNOSTIC_INVALID_STATE("MODULE_OP_MAP returned an invalid mapping");
 		return SYSCALL_STATUS_FAILED;
 	}

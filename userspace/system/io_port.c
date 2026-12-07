@@ -28,12 +28,16 @@ syscall_status_t io_port_derive(
 		.count = count,
 		.rights = rights,
 	};
-	struct io_port_derive_response response;
+	struct io_port_derive_response response = {.io_port_cap = CAP_ID_INVALID};
 	if (out_io_port_cap == NULL) return SYSCALL_STATUS_BAD_ARGUMENT;
 	*out_io_port_cap = CAP_ID_INVALID;
 	syscall_status_t status =
 			fixed_call(io_port_cap, &request, sizeof(request), &response, sizeof(response), IO_PORT_OP_DERIVE);
-	if (status == SYSCALL_STATUS_OK) *out_io_port_cap = response.io_port_cap;
+	if (status != SYSCALL_STATUS_OK || response.io_port_cap == CAP_ID_INVALID) {
+		if (response.io_port_cap != CAP_ID_INVALID) (void)cap_drop(response.io_port_cap);
+		return status == SYSCALL_STATUS_OK ? SYSCALL_STATUS_FAILED : status;
+	}
+	*out_io_port_cap = response.io_port_cap;
 	return status;
 }
 

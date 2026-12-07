@@ -35,7 +35,7 @@ syscall_status_t framebuffer_get_info(cap_id_t framebuffer_cap, struct framebuff
 
 syscall_status_t framebuffer_map(cap_id_t framebuffer_cap, struct framebuffer_map_response* out_mapping) {
 	const struct framebuffer_map_request request = {.header = {.op = FRAMEBUFFER_OP_MAP}};
-	struct framebuffer_map_response response;
+	struct framebuffer_map_response response = {.mapping_cap = CAP_ID_INVALID};
 	syscall_result_t result;
 
 	if (framebuffer_cap == CAP_ID_INVALID) {
@@ -46,11 +46,13 @@ syscall_status_t framebuffer_map(cap_id_t framebuffer_cap, struct framebuffer_ma
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(out_mapping);
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	}
+	*out_mapping = (struct framebuffer_map_response){.mapping_cap = CAP_ID_INVALID};
 	result = cap_call_syscall(framebuffer_cap, &request, sizeof(request), &response, sizeof(response));
 	RUNTIME_DIAGNOSTIC_OPERATION_RESULT(FRAMEBUFFER_OP_MAP, result);
 	if (result.status != SYSCALL_STATUS_OK) return result.status;
 	if (result.value != sizeof(response) || response.mapping_cap == CAP_ID_INVALID || response.address == 0u ||
 			response.mapping_size == 0u || response.data_offset >= response.mapping_size) {
+		if (response.mapping_cap != CAP_ID_INVALID) (void)cap_drop(response.mapping_cap);
 		RUNTIME_DIAGNOSTIC_INVALID_STATE("FRAMEBUFFER_OP_MAP returned an invalid mapping");
 		return SYSCALL_STATUS_FAILED;
 	}
