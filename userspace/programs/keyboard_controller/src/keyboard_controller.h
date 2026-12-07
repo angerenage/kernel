@@ -16,6 +16,7 @@
 #define KEYBOARD_CONTROLLER_REPEAT_DELAY_MS 500u
 #define KEYBOARD_CONTROLLER_REPEAT_INTERVAL_MS 33u
 #define KEYBOARD_CONTROLLER_REPEAT_QUANTUM_MS 10u
+#define KEYBOARD_CONTROLLER_RETRY_DELAY_MS 100u
 #define KEYBOARD_CONTROLLER_OBJECT_ID 1u
 
 struct keyboard_output {
@@ -58,6 +59,7 @@ struct keyboard_controller {
 	cap_id_t activity_cap;
 	cap_id_t registry_signal_cap;
 	cap_id_t repeat_activity_cap;
+	cap_id_t retry_activity_cap;
 	uint64_t registry_subscription;
 	bool registry_dirty;
 	bool registry_failed;
@@ -66,6 +68,7 @@ struct keyboard_controller {
 	bool manager_stopping;
 	bool failed;
 	bool locked;
+	uint32_t retry_requests;
 	cap_id_t manager_cap;
 	cap_id_t manager_signal_cap;
 	cap_id_t manager_waiter_cap;

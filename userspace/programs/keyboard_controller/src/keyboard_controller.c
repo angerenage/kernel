@@ -22,6 +22,8 @@
 #define KEYBOARD_CONTROLLER_SOURCE_PAGE_SIZE 16u
 #define KEYBOARD_CONTROLLER_DESCRIPTOR_PAGE_SIZE 64u
 #define KEYBOARD_CONTROLLER_EVENT_PAGE_SIZE 64u
+#define KEYBOARD_RETRY_MANAGER (1u << 0u)
+#define KEYBOARD_RETRY_LED (1u << 1u)
 
 enum attach_result {
 	ATTACH_RESULT_OK,
@@ -65,6 +67,13 @@ static bool wake_controller(struct keyboard_controller* controller) {
 static bool wake_repeat_thread(struct keyboard_controller* controller) {
 	struct signal_send_response response;
 	return signal_send(controller->repeat_activity_cap, 1u, 0u, 0u, 0u, SIGNAL_SEND_FLAG_COALESCE, &response) ==
+	       SYSCALL_STATUS_OK;
+}
+
+static bool schedule_retry(struct keyboard_controller* controller, uint32_t request) {
+	struct signal_send_response response;
+	(void)__atomic_fetch_or(&controller->retry_requests, request, __ATOMIC_RELEASE);
+	return signal_send(controller->retry_activity_cap, 1u, 0u, 0u, 0u, SIGNAL_SEND_FLAG_COALESCE, &response) ==
 	       SYSCALL_STATUS_OK;
 }
 
@@ -363,7 +372,7 @@ static bool connect_manager(struct keyboard_controller* controller) {
 			input_manager_acquire_event_signal(handle.capability, &signal_cap) != SYSCALL_STATUS_OK) {
 		if (signal_cap != CAP_ID_INVALID) (void)cap_drop(signal_cap);
 		(void)cap_drop(handle.capability);
-		return true;
+		return schedule_retry(controller, KEYBOARD_RETRY_MANAGER);
 	}
 	controller->manager_cap = handle.capability;
 	controller->manager_signal_cap = signal_cap;
@@ -767,14 +776,14 @@ static bool process_led_outputs(struct keyboard_controller* controller) {
 		free(values);
 		if (status == SYSCALL_STATUS_UNAVAILABLE) {
 			keyboard->led_dirty = true;
-			__atomic_store_n(&controller->manager_dirty, true, __ATOMIC_RELEASE);
-			return true;
+			return schedule_retry(controller, KEYBOARD_RETRY_MANAGER);
 		}
 		if (status != SYSCALL_STATUS_OK) {
 			keyboard->led_dirty = true;
 			printf("keyboard controller: keyboard %llu LED update failed: %u\n",
 					(unsigned long long)keyboard->id,
 					(unsigned)status);
+			if (!schedule_retry(controller, KEYBOARD_RETRY_LED)) return false;
 		}
 	}
 	return true;
@@ -837,6 +846,23 @@ static void repeat_thread(void* opaque) {
 	thread_exit(1u);
 }
 
+static void retry_thread(void* opaque) {
+	struct keyboard_controller* controller = *(struct keyboard_controller**)opaque;
+	for (;;) {
+		struct signal_message message;
+		syscall_status_t status = signal_wait(controller->retry_activity_cap, &message);
+		if (status == SYSCALL_STATUS_INTERRUPTED) continue;
+		if (status != SYSCALL_STATUS_OK || sleep_ms(KEYBOARD_CONTROLLER_RETRY_DELAY_MS) != SYSCALL_STATUS_OK) break;
+		uint32_t requests = __atomic_exchange_n(&controller->retry_requests, 0u, __ATOMIC_ACQ_REL);
+		if ((requests & KEYBOARD_RETRY_MANAGER) != 0u)
+			__atomic_store_n(&controller->registry_dirty, true, __ATOMIC_RELEASE);
+		if (requests != 0u && !wake_controller(controller)) break;
+	}
+	__atomic_store_n(&controller->failed, true, __ATOMIC_RELEASE);
+	(void)wake_controller(controller);
+	thread_exit(1u);
+}
+
 static void initialize_invalid_capabilities(struct keyboard_controller* controller) {
 	controller->self_cap = CAP_ID_INVALID;
 	controller->channel_activity_cap = CAP_ID_INVALID;
@@ -845,6 +871,7 @@ static void initialize_invalid_capabilities(struct keyboard_controller* controll
 	controller->activity_cap = CAP_ID_INVALID;
 	controller->registry_signal_cap = CAP_ID_INVALID;
 	controller->repeat_activity_cap = CAP_ID_INVALID;
+	controller->retry_activity_cap = CAP_ID_INVALID;
 	controller->manager_cap = CAP_ID_INVALID;
 	controller->manager_signal_cap = CAP_ID_INVALID;
 	controller->manager_waiter_cap = CAP_ID_INVALID;
@@ -858,6 +885,7 @@ bool keyboard_controller_initialize(struct keyboard_controller* controller) {
 	};
 	cap_id_t registry_thread_cap = CAP_ID_INVALID;
 	cap_id_t repeat_thread_cap = CAP_ID_INVALID;
+	cap_id_t retry_thread_cap = CAP_ID_INVALID;
 	if (controller == NULL) return false;
 	memset(controller, 0, sizeof(*controller));
 	initialize_invalid_capabilities(controller);
@@ -880,6 +908,7 @@ bool keyboard_controller_initialize(struct keyboard_controller* controller) {
 	if (status == SYSCALL_STATUS_OK) status = signal_create(&controller->activity_cap);
 	if (status == SYSCALL_STATUS_OK) status = signal_create(&controller->registry_signal_cap);
 	if (status == SYSCALL_STATUS_OK) status = signal_create(&controller->repeat_activity_cap);
+	if (status == SYSCALL_STATUS_OK) status = signal_create(&controller->retry_activity_cap);
 	if (status == SYSCALL_STATUS_OK) status = channel_create(&controller->endpoint, &controller->channel_activity_cap);
 	if (status == SYSCALL_STATUS_OK)
 		status = cap_publish(controller->endpoint,
@@ -924,12 +953,27 @@ bool keyboard_controller_initialize(struct keyboard_controller* controller) {
 				&repeat_thread_cap);
 	}
 	if (status == SYSCALL_STATUS_OK) status = thread_detach(repeat_thread_cap);
+	if (status == SYSCALL_STATUS_OK) {
+		struct keyboard_controller* argument = controller;
+		status = process_spawn_thread(controller->self_cap,
+				(uintptr_t)retry_thread,
+				&argument,
+				sizeof(argument),
+				"keyboard retry",
+				sizeof("keyboard retry"),
+				&retry_thread_cap);
+	}
+	if (status == SYSCALL_STATUS_OK) status = thread_detach(retry_thread_cap);
 	if (registry_thread_cap != CAP_ID_INVALID) {
 		syscall_status_t drop_status = cap_drop(registry_thread_cap);
 		if (status == SYSCALL_STATUS_OK) status = drop_status;
 	}
 	if (repeat_thread_cap != CAP_ID_INVALID) {
 		syscall_status_t drop_status = cap_drop(repeat_thread_cap);
+		if (status == SYSCALL_STATUS_OK) status = drop_status;
+	}
+	if (retry_thread_cap != CAP_ID_INVALID) {
+		syscall_status_t drop_status = cap_drop(retry_thread_cap);
 		if (status == SYSCALL_STATUS_OK) status = drop_status;
 	}
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
