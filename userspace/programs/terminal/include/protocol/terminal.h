@@ -44,8 +44,8 @@
 /* Maximum rights granted when the terminal service is acquired. */
 #define TERMINAL_CLIENT_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_READ | CAP_WRITE | CAP_DELEGATE))
 
-/* Rights required by a process that only consumes terminal input. */
-#define TERMINAL_INPUT_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_READ))
+/* Rights retained by the TTY session to consume terminal input. */
+#define TERMINAL_INPUT_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_READ | CAP_MANAGE))
 
 /* Rights required by a process that only renders terminal output. */
 #define TERMINAL_OUTPUT_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_WRITE))

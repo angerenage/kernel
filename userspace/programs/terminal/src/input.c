@@ -56,6 +56,7 @@ struct terminal_input {
 	cap_id_t text_thread_cap;
 	cap_id_t pointer_thread_cap;
 	cap_id_t interrupt_signal_cap;
+	cap_id_t space_signal_cap;
 	uint64_t interrupt_counter;
 };
 
@@ -102,14 +103,30 @@ static void service_pending_reads(struct terminal_input* input) {
 	}
 }
 
+static bool notify_space(struct terminal_input* input) {
+	struct signal_send_response response;
+
+	return signal_send(input->space_signal_cap, 1u, 0u, 0u, 0u, SIGNAL_SEND_FLAG_COALESCE, &response) ==
+	       SYSCALL_STATUS_OK;
+}
+
 static bool publish_bytes(struct terminal_input* input, const uint8_t* bytes, size_t size) {
 	if (input == NULL || (size != 0u && bytes == NULL)) return false;
 	if (size != 0u && !terminal_scroll_to_bottom(input->terminal)) return false;
-	input_lock(input);
-	service_pending_reads(input);
-	if (size > TERMINAL_INPUT_BUFFER_CAPACITY - input->byte_count) {
+	if (size > TERMINAL_INPUT_BUFFER_CAPACITY) return false;
+	for (;;) {
+		struct signal_message message;
+		syscall_status_t status;
+
+		if (__atomic_load_n(&input->stopping, __ATOMIC_ACQUIRE)) return false;
+		input_lock(input);
+		service_pending_reads(input);
+		if (size <= TERMINAL_INPUT_BUFFER_CAPACITY - input->byte_count) break;
 		input_unlock(input);
-		return true;
+		do {
+			status = signal_wait(input->space_signal_cap, &message);
+		} while (status == SYSCALL_STATUS_INTERRUPTED && !__atomic_load_n(&input->stopping, __ATOMIC_ACQUIRE));
+		if (status != SYSCALL_STATUS_OK) return false;
 	}
 	for (size_t i = 0u; i < size; i++) {
 		size_t tail = (input->byte_head + input->byte_count) % TERMINAL_INPUT_BUFFER_CAPACITY;
@@ -155,7 +172,7 @@ bool terminal_input_read(struct terminal_input* input, const struct cap_request*
 		bool success = reply(call, response, count, SYSCALL_STATUS_OK);
 		if (success) consume_bytes(input, count);
 		input_unlock(input);
-		return success;
+		return success && notify_space(input);
 	}
 	if (input->pending_count == TERMINAL_INPUT_PENDING_CAPACITY) {
 		input_unlock(input);
@@ -176,10 +193,10 @@ bool terminal_input_acquire_interrupt_signal(
 	       SYSCALL_STATUS_OK;
 }
 
-uint64_t terminal_input_discard(struct terminal_input* input) {
+bool terminal_input_discard(struct terminal_input* input, uint64_t* out_interrupt_generation) {
 	uint64_t interrupt_generation;
 
-	if (input == NULL) return 0u;
+	if (input == NULL || out_interrupt_generation == NULL) return false;
 	input_lock(input);
 	input->byte_head = 0u;
 	input->byte_count = 0u;
@@ -191,7 +208,8 @@ uint64_t terminal_input_discard(struct terminal_input* input) {
 	}
 	interrupt_generation = input->interrupt_counter;
 	input_unlock(input);
-	return interrupt_generation;
+	*out_interrupt_generation = interrupt_generation;
+	return notify_space(input);
 }
 
 static bool text_handle_valid(const struct registry_service_handle* handle) {
@@ -215,6 +233,11 @@ static bool input_manager_handle_valid(const struct registry_service_handle* han
 static bool wait_for_retry(struct terminal_input* input) {
 	return !__atomic_load_n(&input->stopping, __ATOMIC_ACQUIRE) &&
 	       sleep_ms(TERMINAL_INPUT_RETRY_DELAY_MS) == SYSCALL_STATUS_OK;
+}
+
+static _Noreturn void worker_exit(struct terminal_input* input) {
+	if (__atomic_load_n(&input->stopping, __ATOMIC_ACQUIRE)) thread_exit(0u);
+	process_exit(PROCESS_EXIT_SYSTEM_RUNTIME_INIT_FAILED);
 }
 
 static bool process_logical_key(struct terminal_input* input, const struct text_input_event* event, const uint8_t* text,
@@ -311,7 +334,7 @@ static void text_thread(void* opaque) {
 		if (acquired.transport_status != SYSCALL_STATUS_OK || acquired.status != REGISTRY_STATUS_OK ||
 				!text_handle_valid(&handle)) {
 			if (handle.capability != CAP_ID_INVALID) (void)cap_drop(handle.capability);
-			if (!wait_for_retry(input)) thread_exit(1u);
+			if (!wait_for_retry(input)) worker_exit(input);
 			continue;
 		}
 		struct text_input_get_info_response info = {0};
@@ -348,7 +371,7 @@ static void text_thread(void* opaque) {
 		active_source = 0u;
 		active_composition = 0u;
 		if (__atomic_load_n(&input->stopping, __ATOMIC_ACQUIRE)) thread_exit(0u);
-		if (!wait_for_retry(input)) thread_exit(1u);
+		if (!wait_for_retry(input)) worker_exit(input);
 	}
 }
 
@@ -433,7 +456,7 @@ static void pointer_thread(void* opaque) {
 		if (acquired.transport_status != SYSCALL_STATUS_OK || acquired.status != REGISTRY_STATUS_OK ||
 				!input_manager_handle_valid(&handle)) {
 			if (handle.capability != CAP_ID_INVALID) (void)cap_drop(handle.capability);
-			if (!wait_for_retry(input)) thread_exit(1u);
+			if (!wait_for_retry(input)) worker_exit(input);
 			continue;
 		}
 		struct input_manager_get_info_response info;
@@ -471,7 +494,7 @@ static void pointer_thread(void* opaque) {
 		if (signal_cap != CAP_ID_INVALID) (void)cap_drop(signal_cap);
 		(void)cap_drop(handle.capability);
 		if (__atomic_load_n(&input->stopping, __ATOMIC_ACQUIRE)) thread_exit(0u);
-		if (!wait_for_retry(input)) thread_exit(1u);
+		if (!wait_for_retry(input)) worker_exit(input);
 	}
 }
 
@@ -809,7 +832,13 @@ struct terminal_input* terminal_input_create(struct terminal* terminal) {
 	input->text_thread_cap = CAP_ID_INVALID;
 	input->pointer_thread_cap = CAP_ID_INVALID;
 	input->interrupt_signal_cap = CAP_ID_INVALID;
+	input->space_signal_cap = CAP_ID_INVALID;
 	if (signal_create(&input->interrupt_signal_cap) != SYSCALL_STATUS_OK) {
+		free(input);
+		return NULL;
+	}
+	if (signal_create(&input->space_signal_cap) != SYSCALL_STATUS_OK) {
+		(void)signal_destroy(input->interrupt_signal_cap);
 		free(input);
 		return NULL;
 	}
@@ -857,6 +886,7 @@ bool terminal_input_start(struct terminal_input* input) {
 void terminal_input_destroy(struct terminal_input* input) {
 	if (input == NULL) return;
 	__atomic_store_n(&input->stopping, true, __ATOMIC_RELEASE);
+	(void)notify_space(input);
 	if (input->text_thread_cap != CAP_ID_INVALID) {
 		(void)thread_cancel(input->text_thread_cap);
 		(void)thread_join(input->text_thread_cap, NULL);
@@ -873,6 +903,7 @@ void terminal_input_destroy(struct terminal_input* input) {
 		input->pending_count--;
 	}
 	input_unlock(input);
+	if (input->space_signal_cap != CAP_ID_INVALID) (void)signal_destroy(input->space_signal_cap);
 	if (input->interrupt_signal_cap != CAP_ID_INVALID) (void)signal_destroy(input->interrupt_signal_cap);
 	free(input);
 }

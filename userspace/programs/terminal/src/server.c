@@ -146,11 +146,12 @@ static bool dispatch_request(
 		if (call->request_size != sizeof(struct terminal_discard_input_request) ||
 				call->response_capacity < sizeof(response))
 			return reply_request(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
-		response.interrupt_generation = terminal_input_discard(input);
+		if (!terminal_input_discard(input, &response.interrupt_generation))
+			return reply_request(call, NULL, 0u, SYSCALL_STATUS_FAILED);
 		return reply_request(call, &response, sizeof(response), SYSCALL_STATUS_OK);
 	}
 	if (header.op == STREAM_OP_READ) {
-		if ((call->rights & CAP_READ) == 0u) return reply_request(call, NULL, 0u, SYSCALL_STATUS_DENIED);
+		if ((call->rights & CAP_MANAGE) == 0u) return reply_request(call, NULL, 0u, SYSCALL_STATUS_DENIED);
 		return terminal_input_read(input, call, data);
 	}
 	if (header.op != STREAM_OP_WRITE) return reply_request(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
