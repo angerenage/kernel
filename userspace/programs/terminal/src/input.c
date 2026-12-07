@@ -777,8 +777,7 @@ static bool process_logical_key(struct terminal_input* input, const struct text_
 			if (byte == 0x03u) {
 				*handled = true;
 				enum terminal_clipboard_copy_result result = terminal_clipboard_copy_selection(input->terminal);
-				if (result == TERMINAL_CLIPBOARD_COPY_UNAVAILABLE) return publish_interrupt(input);
-				return true;
+				return result == TERMINAL_CLIPBOARD_COPY_OK || publish_interrupt(input);
 			}
 			if (byte == 0x16u) {
 				*handled = true;
