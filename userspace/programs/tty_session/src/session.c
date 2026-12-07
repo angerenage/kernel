@@ -18,6 +18,7 @@
 #include <system/process.h>
 #include <system/signal.h>
 #include <system/thread.h>
+#include <system/time.h>
 #include <runtime/registry.h>
 #include <runtime/stream.h>
 #include <runtime/terminal.h>
@@ -28,6 +29,7 @@
 #define TTY_SESSION_INPUT_CAPACITY 4096u
 #define TTY_SESSION_PENDING_CAPACITY 64u
 #define TTY_SESSION_INTERRUPT_BYTE 0x03u
+#define TTY_SESSION_PROCESS_POLL_DELAY_MS 100u
 
 struct pending_read {
 	cap_call_id_t call_id;
@@ -59,6 +61,13 @@ struct tty_session {
 	size_t pending_head;
 	size_t pending_count;
 	bool locked;
+	bool transition_locked;
+};
+
+struct foreground_monitor_argument {
+	struct tty_session* session;
+	process_id_t process_id;
+	cap_id_t process_cap;
 };
 
 static void fail_session(struct tty_session* session, const char* message);
@@ -71,6 +80,15 @@ static void session_lock(struct tty_session* session) {
 /* Release the session state lock. */
 static void session_unlock(struct tty_session* session) {
 	__atomic_clear(&session->locked, __ATOMIC_RELEASE);
+}
+
+/* Serialize foreground transitions that release the state lock for terminal calls. */
+static void transition_lock(struct tty_session* session) {
+	while (__atomic_test_and_set(&session->transition_locked, __ATOMIC_ACQUIRE)) __asm__ volatile("" ::: "memory");
+}
+
+static void transition_unlock(struct tty_session* session) {
+	__atomic_clear(&session->transition_locked, __ATOMIC_RELEASE);
 }
 
 /* Complete one request through the session endpoint. */
@@ -317,6 +335,60 @@ static void interrupt_thread(void* opaque) {
 	}
 }
 
+/* Clear foreground ownership after the retained process reaches its exited state. */
+static void foreground_monitor(void* opaque) {
+	const struct foreground_monitor_argument* argument = opaque;
+	struct tty_session* session = argument->session;
+	cap_id_t process_cap = argument->process_cap;
+
+	for (;;) {
+		struct process_info_response info;
+		syscall_status_t status = process_get_info(process_cap, &info);
+		if (status == SYSCALL_STATUS_OK && info.pid == argument->process_id && info.thread_count != 0u) {
+			if (sleep_ms(TTY_SESSION_PROCESS_POLL_DELAY_MS) != SYSCALL_STATUS_OK)
+				fail_session(session, "foreground monitor delay failed");
+			continue;
+		}
+		if (status != SYSCALL_STATUS_OK && status != SYSCALL_STATUS_UNAVAILABLE &&
+				status != SYSCALL_STATUS_BAD_ARGUMENT)
+			fail_session(session, "foreground process query failed");
+		break;
+	}
+
+	transition_lock(session);
+	session_lock(session);
+	if (session->foreground_pid != argument->process_id || session->foreground_process_cap != process_cap) {
+		session_unlock(session);
+		transition_unlock(session);
+		thread_exit(0u);
+	}
+	session_unlock(session);
+	if (!pause_and_discard_input(session)) {
+		transition_unlock(session);
+		fail_session(session, "foreground exit input discard failed");
+	}
+
+	session_lock(session);
+	reject_pending_reads(session);
+	(void)discard_input(session);
+	session->foreground_process_cap = CAP_ID_INVALID;
+	session->foreground_pid = PROCESS_PID_INVALID;
+	session->foreground_interrupt_pending = false;
+	if (session->busy_process_cap == process_cap) {
+		session->retired_process_cap = process_cap;
+		process_cap = CAP_ID_INVALID;
+	}
+	session->input_paused = false;
+	session_unlock(session);
+	if (!drop_process_capability(process_cap)) printf("tty session: exited process capability drop failed\n");
+	if (!notify_input_space(session)) {
+		transition_unlock(session);
+		fail_session(session, "foreground exit input notification failed");
+	}
+	transition_unlock(session);
+	thread_exit(0u);
+}
+
 /* Handle one generic Stream read from the foreground process. */
 static bool dispatch_read(struct tty_session* session, const struct cap_request* call, const void* data) {
 	struct stream_read_request request;
@@ -491,13 +563,18 @@ static bool dispatch_begin_foreground(struct tty_session* session, const struct 
 	memcpy(&request, data, sizeof(request));
 	if (request.process_id == PROCESS_PID_INVALID) return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 
+	transition_lock(session);
 	session_lock(session);
 	if (session->foreground_pid != PROCESS_PID_INVALID || request.process_id == call->caller) {
 		session_unlock(session);
+		transition_unlock(session);
 		return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
 	}
 	session_unlock(session);
-	if (!pause_and_discard_input(session)) return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+	if (!pause_and_discard_input(session)) {
+		transition_unlock(session);
+		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+	}
 
 	session_lock(session);
 	reject_pending_reads(session);
@@ -506,7 +583,11 @@ static bool dispatch_begin_foreground(struct tty_session* session, const struct 
 	session->foreground_interrupt_pending = false;
 	session->input_paused = false;
 	session_unlock(session);
-	if (!notify_input_space(session)) return false;
+	if (!notify_input_space(session)) {
+		transition_unlock(session);
+		return false;
+	}
+	transition_unlock(session);
 	return reply(call, NULL, 0u, SYSCALL_STATUS_OK);
 }
 
@@ -514,6 +595,7 @@ static bool dispatch_begin_foreground(struct tty_session* session, const struct 
 static bool dispatch_attach_foreground(struct tty_session* session, const struct cap_request* call, const void* data) {
 	struct tty_session_attach_foreground_request request;
 	struct process_info_response info;
+	struct foreground_monitor_argument monitor;
 	bool interrupt_pending = false;
 
 	if ((call->rights & CAP_MANAGE) == 0u) return reply(call, NULL, 0u, SYSCALL_STATUS_DENIED);
@@ -524,15 +606,32 @@ static bool dispatch_attach_foreground(struct tty_session* session, const struct
 			process_get_info(request.process_cap, &info) != SYSCALL_STATUS_OK || info.pid != request.process_id)
 		return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 
+	transition_lock(session);
 	session_lock(session);
 	if (session->foreground_process_cap != CAP_ID_INVALID || request.process_id != session->foreground_pid ||
 			request.process_id == call->caller) {
 		session_unlock(session);
+		transition_unlock(session);
 		return reply(call, NULL, 0u, SYSCALL_STATUS_UNAVAILABLE);
 	}
-	bool success = reply(call, NULL, 0u, SYSCALL_STATUS_OK);
-	if (success) {
-		session->foreground_process_cap = request.process_cap;
+	session->foreground_process_cap = request.process_cap;
+	monitor = (struct foreground_monitor_argument){
+		.session = session,
+		.process_id = request.process_id,
+		.process_cap = request.process_cap,
+	};
+	if (process_spawn_detached_thread(session->self_cap,
+				(uintptr_t)foreground_monitor,
+				&monitor,
+				sizeof(monitor),
+				"tty foreground monitor",
+				sizeof("tty foreground monitor")) != SYSCALL_STATUS_OK) {
+		session->foreground_process_cap = CAP_ID_INVALID;
+		session_unlock(session);
+		transition_unlock(session);
+		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+	}
+	{
 		interrupt_pending = session->foreground_interrupt_pending && session->busy_process_cap == CAP_ID_INVALID;
 		if (interrupt_pending) {
 			session->busy_process_cap = request.process_cap;
@@ -540,6 +639,8 @@ static bool dispatch_attach_foreground(struct tty_session* session, const struct
 		}
 	}
 	session_unlock(session);
+	transition_unlock(session);
+	bool success = reply(call, NULL, 0u, SYSCALL_STATUS_OK);
 	if (success && interrupt_pending) {
 		syscall_status_t status = interrupt_process(request.process_cap);
 		if (status != SYSCALL_STATUS_OK && status != SYSCALL_STATUS_UNAVAILABLE &&
@@ -557,7 +658,11 @@ static bool dispatch_restore_foreground(struct tty_session* session, const struc
 	if ((call->rights & CAP_MANAGE) == 0u) return reply(call, NULL, 0u, SYSCALL_STATUS_DENIED);
 	if (call->request_size != sizeof(struct tty_session_restore_foreground_request) || call->response_capacity != 0u)
 		return reply(call, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
-	if (!pause_and_discard_input(session)) return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+	transition_lock(session);
+	if (!pause_and_discard_input(session)) {
+		transition_unlock(session);
+		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
+	}
 
 	session_lock(session);
 	reject_pending_reads(session);
@@ -573,7 +678,11 @@ static bool dispatch_restore_foreground(struct tty_session* session, const struc
 	session->input_paused = false;
 	session_unlock(session);
 	if (!drop_process_capability(process_cap)) printf("tty session: foreground process capability drop failed\n");
-	if (!notify_input_space(session)) return false;
+	if (!notify_input_space(session)) {
+		transition_unlock(session);
+		return false;
+	}
+	transition_unlock(session);
 	return reply(call, NULL, 0u, SYSCALL_STATUS_OK);
 }
 
