@@ -8,6 +8,7 @@
 #include <core/cpu.h>
 #include <core/spinlock.h>
 
+#include "../../paging_ack.h"
 #include "interrupts/apic.h"
 
 #define X86_CACHE_MAX_CPUS 64u
@@ -96,10 +97,7 @@ void hal_cache_sync_executable_range_all_cpus(void* address, size_t size) {
 		if (target->index >= X86_CACHE_MAX_CPUS || !apic_send_sync_nmi(target->index, (uint32_t)target->arch_id)) hcf();
 		targets |= 1ull << target->index;
 	}
-	for (size_t i = 0u; i < topology->cpu_count; i++) {
-		if ((targets & (1ull << i)) == 0u) continue;
-		while (__atomic_load_n(&x86_cache_ack[i], __ATOMIC_ACQUIRE) != generation)
-			__asm__ volatile("pause" : : : "memory");
-	}
+	if (!paging_wait_for_acknowledgements(x86_cache_ack, targets, generation, PAGING_REMOTE_ACK_RELAXATION_LIMIT))
+		hcf();
 	spinlock_unlock_irqrestore(&x86_cache_sync_lock, state);
 }

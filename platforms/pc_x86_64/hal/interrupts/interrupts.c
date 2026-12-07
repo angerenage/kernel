@@ -14,6 +14,7 @@
 #include <core/spinlock.h>
 #include <kernel/crash.h>
 
+#include "../../../paging_ack.h"
 #include "../cache.h"
 #include "../clock.h"
 #include "../paging.h"
@@ -338,10 +339,9 @@ void hal_io_port_bitmap_invalidate_all(void) {
 			hcf();
 		targets |= 1ull << target->index;
 	}
-	for (size_t index = 0u; index < topology->cpu_count; index++) {
-		if ((targets & (1ull << index)) == 0u) continue;
-		while (__atomic_load_n(&io_port_invalidation_ack[index], __ATOMIC_ACQUIRE) != generation) spinlock_relax();
-	}
+	if (!paging_wait_for_acknowledgements(
+				io_port_invalidation_ack, targets, generation, PAGING_REMOTE_ACK_RELAXATION_LIMIT))
+		hcf();
 	spinlock_unlock_irqrestore(&io_port_invalidation_lock, irq);
 }
 

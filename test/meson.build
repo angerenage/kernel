@@ -650,6 +650,12 @@ test_suites = [
 		'suites': ['unit', 'platform'],
 	},
 	{
+		'name': 'cache_range',
+		'sources': files('platform/cache_range_test.c'),
+		'link_with': base_test_lib,
+		'suites': ['unit', 'platform'],
+	},
+	{
 		'name': 'interrupt_policy',
 		'sources': files('platform/interrupt_policy_test.c'),
 		'link_with': core_test_lib,

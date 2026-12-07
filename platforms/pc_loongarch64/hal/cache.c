@@ -8,6 +8,7 @@
 #include <core/lock.h>
 #include <core/spinlock.h>
 
+#include "../../paging_ack.h"
 #include "interrupts/ipi.h"
 
 #define LOONGARCH_CACHE_MAX_CPUS 64u
@@ -87,9 +88,6 @@ void hal_cache_sync_executable_range_all_cpus(void* address, size_t size) {
 			hcf();
 		targets |= 1ull << target->index;
 	}
-	for (size_t i = 0u; i < topology->cpu_count; i++) {
-		if ((targets & (1ull << i)) == 0u) continue;
-		while (__atomic_load_n(&cache_ack[i], __ATOMIC_ACQUIRE) != generation) spinlock_relax();
-	}
+	if (!paging_wait_for_acknowledgements(cache_ack, targets, generation, PAGING_REMOTE_ACK_RELAXATION_LIMIT)) hcf();
 	spinlock_unlock_irqrestore(&cache_sync_lock, state);
 }

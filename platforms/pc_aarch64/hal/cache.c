@@ -9,6 +9,9 @@
 #include <core/lock.h>
 #include <core/spinlock.h>
 
+#include "../../cache_range.h"
+#include "../../paging_ack.h"
+
 #define AARCH64_CACHE_MAX_CPUS 64u
 
 struct aarch64_cache_sync_request {
@@ -60,21 +63,26 @@ bool hal_cache_sync_for_cpu(void* address, size_t size) {
 }
 
 void hal_cache_sync_executable_range(void* address, size_t size) {
+	struct cache_line_range dcache_range;
+	struct cache_line_range icache_range;
 	uint64_t ctr;
-	uintptr_t start = (uintptr_t)address;
-	uintptr_t end = start + size;
 	size_t dcache_line;
 	size_t icache_line;
 
 	__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
 	dcache_line = (size_t)4u << ((ctr >> 16u) & 0xfu);
 	icache_line = (size_t)4u << (ctr & 0xfu);
+	if (!cache_line_range_init(address, size, dcache_line, &dcache_range) ||
+			!cache_line_range_init(address, size, icache_line, &icache_range))
+		hcf();
 
-	for (uintptr_t addr = start & ~(uintptr_t)(dcache_line - 1u); addr < end; addr += dcache_line) {
+	for (size_t index = 0u; index < dcache_range.line_count; index++) {
+		uintptr_t addr = cache_line_range_address(&dcache_range, index);
 		__asm__ volatile("dc cvau, %0" : : "r"(addr) : "memory");
 	}
 	__asm__ volatile("dsb ish" : : : "memory");
-	for (uintptr_t addr = start & ~(uintptr_t)(icache_line - 1u); addr < end; addr += icache_line) {
+	for (size_t index = 0u; index < icache_range.line_count; index++) {
+		uintptr_t addr = cache_line_range_address(&icache_range, index);
 		__asm__ volatile("ic ivau, %0" : : "r"(addr) : "memory");
 	}
 	__asm__ volatile("dsb ish\n\tisb" : : : "memory");
@@ -131,9 +139,7 @@ void hal_cache_sync_executable_range_all_cpus(void* address, size_t size) {
 	}
 	/* The scheduler SGI reaches running userspace as well as parked CPUs.
 	 * IRQ-disabled lock waiters still acknowledge through polling. */
-	for (size_t i = 0u; i < topology->cpu_count; i++) {
-		if ((targets & (1ull << i)) == 0u) continue;
-		while (__atomic_load_n(&aarch64_cache_ack[i], __ATOMIC_ACQUIRE) != generation) spinlock_relax();
-	}
+	if (!paging_wait_for_acknowledgements(aarch64_cache_ack, targets, generation, PAGING_REMOTE_ACK_RELAXATION_LIMIT))
+		hcf();
 	spinlock_unlock_irqrestore(&aarch64_cache_sync_lock, state);
 }
