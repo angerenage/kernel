@@ -16,7 +16,7 @@ typedef syscall_result_t (*cap_kernel_handler_t)(const struct cap_request* req);
 typedef bool (*cap_kernel_process_cleanup_t)(uint64_t object_id, process_id_t process);
 /* Handler invoked when managed kernel routing metadata is finalized. */
 typedef void (*cap_kernel_destroy_t)(uint64_t object_id);
-/* Synchronous notification after one grant is removed or has rights reduced. */
+/* Notification after one grant is removed or has rights reduced. */
 typedef void (*cap_kernel_grant_change_t)(
 		uint64_t object_id, cap_id_t capability_id, process_id_t target, cap_rights_t rights, bool removed);
 
@@ -61,7 +61,12 @@ struct capability {
 	struct capability* parent;
 	struct capability* first_child;
 	struct capability* next_sibling;
+	struct capability* grant_change_next;
+	struct cap_object* grant_change_object;
+	cap_rights_t grant_change_rights;
 	bool removed;
+	bool grant_change_removed;
+	bool grant_change_pending;
 	uint64_t reference_count;
 };
 

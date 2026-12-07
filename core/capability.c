@@ -17,6 +17,8 @@
 struct cap_event_batch {
 	struct cap_object* head;
 	struct cap_object* tail;
+	struct capability* grant_change_head;
+	struct capability* grant_change_tail;
 };
 
 static struct id_table cap_object_table = ID_TABLE_INITIALIZER("cap_object_table", CAP_ID_TABLE_MIN, CAP_ID_TABLE_MAX);
@@ -49,9 +51,59 @@ static void cap_object_schedule_event_locked(struct cap_object* object, struct c
 	batch->tail = object;
 }
 
+static void capability_schedule_grant_change_locked(
+		struct capability* capability, struct cap_object* object, struct cap_event_batch* batch) {
+	if (capability == NULL || object == NULL || object->grant_change == NULL || batch == NULL) return;
+	capability->grant_change_rights = cap_rights(capability);
+	capability->grant_change_removed = cap_is_removed(capability);
+	if (capability->grant_change_pending) return;
+	capability->grant_change_pending = true;
+	capability->grant_change_next = NULL;
+	capability->grant_change_object = object;
+	(void)__atomic_add_fetch(&capability->reference_count, 1u, __ATOMIC_RELAXED);
+	(void)__atomic_add_fetch(&object->reference_count, 1u, __ATOMIC_RELAXED);
+	if (batch->grant_change_tail == NULL) batch->grant_change_head = capability;
+	else batch->grant_change_tail->grant_change_next = capability;
+	batch->grant_change_tail = capability;
+}
+
+static void capability_dispatch_grant_changes(struct cap_event_batch* batch) {
+	struct capability* capability;
+	if (batch == NULL) return;
+	while ((capability = batch->grant_change_head) != NULL) {
+		struct cap_object* object = capability->grant_change_object;
+		batch->grant_change_head = capability->grant_change_next;
+		if (batch->grant_change_head == NULL) batch->grant_change_tail = NULL;
+		capability->grant_change_next = NULL;
+
+		for (;;) {
+			cap_rights_t rights;
+			bool removed;
+			struct irq_state state = spinlock_lock_irqsave(&capability_topology_lock);
+			rights = capability->grant_change_rights;
+			removed = capability->grant_change_removed;
+			spinlock_unlock_irqrestore(&capability_topology_lock, state);
+
+			object->grant_change(object->object_id, capability->cap_id, capability->target, rights, removed);
+
+			state = spinlock_lock_irqsave(&capability_topology_lock);
+			if (rights == capability->grant_change_rights && removed == capability->grant_change_removed) {
+				capability->grant_change_pending = false;
+				capability->grant_change_object = NULL;
+				spinlock_unlock_irqrestore(&capability_topology_lock, state);
+				break;
+			}
+			spinlock_unlock_irqrestore(&capability_topology_lock, state);
+		}
+		cap_object_release(object);
+		cap_release(capability);
+	}
+}
+
 static void cap_object_dispatch_events(struct cap_event_batch* batch) {
 	struct cap_object* object;
 	if (batch == NULL) return;
+	capability_dispatch_grant_changes(batch);
 	while ((object = batch->head) != NULL) {
 		cap_object_event_handler_t handler = NULL;
 		struct channel* endpoint = NULL;
@@ -84,15 +136,6 @@ static void cap_object_dispatch_events(struct cap_event_batch* batch) {
 	}
 }
 
-static void capability_notify_grant_change_locked(struct capability* capability, struct cap_object* object) {
-	if (capability == NULL || object == NULL || object->grant_change == NULL) return;
-	object->grant_change(object->object_id,
-			capability->cap_id,
-			capability->target,
-			cap_rights(capability),
-			cap_is_removed(capability));
-}
-
 static struct capability* capability_subtree_next_locked(struct capability* root, struct capability* current) {
 	if (root == NULL || current == NULL) return NULL;
 	if (current->first_child != NULL) return current->first_child;
@@ -116,14 +159,15 @@ static void capability_set_subtree_removed_locked(struct capability* root, bool 
 
 static struct cap_object* capability_object_locked(cap_object_id_t id, struct cap_object* unpublished_object);
 
-static void capability_remove_subtree_rights_locked(struct capability* root, cap_rights_t rights) {
+static void capability_remove_subtree_rights_locked(
+		struct capability* root, cap_rights_t rights, struct cap_event_batch* batch) {
 	struct capability* current = root;
 
 	while (current != NULL) {
 		cap_rights_t previous = __atomic_fetch_and(&current->rights, ~rights, __ATOMIC_ACQ_REL);
 		if ((previous & rights) != 0u) {
 			struct cap_object* object = capability_object_locked(current->cap_object_id, NULL);
-			capability_notify_grant_change_locked(current, object);
+			capability_schedule_grant_change_locked(current, object, batch);
 		}
 		current = capability_subtree_next_locked(root, current);
 	}
@@ -196,7 +240,7 @@ static void capability_grant_removed_locked(
 	object = capability_object_locked(capability->cap_object_id, unpublished_object);
 	if (object == NULL || object->grant_count == 0u) hcf();
 	object->grant_count--;
-	capability_notify_grant_change_locked(capability, object);
+	capability_schedule_grant_change_locked(capability, object, batch);
 	cap_object_schedule_event_locked(object, batch);
 }
 
@@ -640,7 +684,12 @@ static struct capability* capability_create_locked(
 	capability->parent = parent;
 	capability->first_child = NULL;
 	capability->next_sibling = NULL;
+	capability->grant_change_next = NULL;
+	capability->grant_change_object = NULL;
+	capability->grant_change_rights = 0u;
 	capability->removed = true;
+	capability->grant_change_removed = false;
+	capability->grant_change_pending = false;
 	capability->reference_count = 1u;
 
 	return capability;
@@ -684,6 +733,7 @@ bool cap_is_removed(const struct capability* capability) {
 bool cap_remove_rights(struct capability* capability, cap_rights_t rights) {
 	struct irq_state state;
 	cap_rights_t current;
+	struct cap_event_batch events = {0};
 
 	if (capability == NULL || rights == 0u) return false;
 	state = spinlock_lock_irqsave(&capability_topology_lock);
@@ -692,8 +742,9 @@ bool cap_remove_rights(struct capability* capability, cap_rights_t rights) {
 		spinlock_unlock_irqrestore(&capability_topology_lock, state);
 		return false;
 	}
-	capability_remove_subtree_rights_locked(capability, rights);
+	capability_remove_subtree_rights_locked(capability, rights, &events);
 	spinlock_unlock_irqrestore(&capability_topology_lock, state);
+	cap_object_dispatch_events(&events);
 	return true;
 }
 

@@ -15,6 +15,9 @@ static struct {
 	bool removed;
 } grant_changes[8];
 static size_t grant_change_count;
+static struct capability* grant_change_reentrant_capability;
+static bool grant_change_reentered;
+static bool grant_change_reentry_result;
 
 struct direct_use_race {
 	cap_id_t cap_id;
@@ -72,6 +75,10 @@ static void grant_change_callback(
 		.rights = rights,
 		.removed = removed,
 	};
+	if (grant_change_reentrant_capability != NULL && !grant_change_reentered) {
+		grant_change_reentered = true;
+		grant_change_reentry_result = cap_remove_rights(grant_change_reentrant_capability, CAP_WRITE);
+	}
 }
 
 static struct cap_object* create_userspace_object(
@@ -108,6 +115,7 @@ Test(capability, managed_objects_observe_individual_grant_changes) {
 
 	cap_test_setup();
 	grant_change_count = 0u;
+	grant_change_reentrant_capability = NULL;
 	object_id =
 			cap_object_create_kernel_observed(0x304u, lifecycle_handler, NULL, NULL, NULL, grant_change_callback, NULL);
 	cr_assert_neq(object_id, CAP_OBJECT_ID_INVALID);
@@ -142,6 +150,47 @@ Test(capability, managed_objects_observe_individual_grant_changes) {
 
 	cap_release(child);
 	cap_release(root);
+	cr_assert(cap_object_destroy(object));
+	cap_object_release(object);
+}
+
+Test(capability, grant_change_observers_run_outside_the_topology_lock) {
+	struct cap_object* object;
+	struct capability* first;
+	struct capability* second;
+	cap_object_id_t object_id;
+	cap_id_t first_id;
+	cap_id_t second_id;
+
+	cap_test_setup();
+	grant_change_count = 0u;
+	grant_change_reentered = false;
+	grant_change_reentry_result = false;
+	object_id =
+			cap_object_create_kernel_observed(0x304u, lifecycle_handler, NULL, NULL, NULL, grant_change_callback, NULL);
+	cr_assert_neq(object_id, CAP_OBJECT_ID_INVALID);
+	object = cap_object_acquire(object_id);
+	first_id = cap_create(object_id, 20u, CAP_READ | CAP_WRITE, NULL);
+	second_id = cap_create(object_id, 21u, CAP_READ | CAP_WRITE, NULL);
+	first = cap_acquire(first_id);
+	second = cap_acquire(second_id);
+	cr_assert_not_null(object);
+	cr_assert_not_null(first);
+	cr_assert_not_null(second);
+
+	grant_change_reentrant_capability = second;
+	cr_assert(cap_remove_rights(first, CAP_WRITE));
+	cr_assert(grant_change_reentered);
+	cr_assert(grant_change_reentry_result);
+	cr_assert_eq(grant_change_count, 2u);
+	cr_assert_eq(cap_rights(first), CAP_READ);
+	cr_assert_eq(cap_rights(second), CAP_READ);
+
+	grant_change_reentrant_capability = NULL;
+	cr_assert(cap_destroy(first));
+	cr_assert(cap_destroy(second));
+	cap_release(first);
+	cap_release(second);
 	cr_assert(cap_object_destroy(object));
 	cap_object_release(object);
 }
