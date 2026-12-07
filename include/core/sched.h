@@ -89,8 +89,17 @@ bool sched_sleep_until_tick(uint64_t deadline_tick);
 /* Advance scheduler timers and wake any sleep-deadline waiters that are now due. */
 void sched_tick(void);
 
+/* Advance scheduler timers by elapsed_ticks in one operation. */
+void sched_tick_advance(uint64_t elapsed_ticks);
+
 /* Publish one scheduler tick for a remote CPU; the target consumes it locally on interrupt exit. */
 void sched_tick_remote(struct cpu* cpu);
+
+/* Publish elapsed_ticks scheduler ticks for a remote CPU. */
+void sched_tick_remote_advance(struct cpu* cpu, uint64_t elapsed_ticks);
+
+/* Fail every armed deadline wait and reject new ones after periodic clock loss. */
+void sched_timer_unavailable(void);
 
 /* Block the current thread on queue until another CPU or event source wakes it. */
 void sched_block_current(struct thread_wait_queue* queue, enum thread_block_reason reason);

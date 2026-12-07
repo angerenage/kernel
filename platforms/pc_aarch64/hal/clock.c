@@ -27,6 +27,7 @@ static hal_clock_handler_t clock_handler;
 static void* clock_context;
 static bool clock_initialized;
 static bool clock_running;
+static bool clock_sealed;
 static uint32_t clock_frequency_hz;
 static uint64_t clock_interval_ticks;
 static uint64_t clock_next_deadline;
@@ -122,12 +123,18 @@ static inline void write_timer_control(uint32_t value) {
 }
 
 bool aarch64_clock_fire(void) {
+	uint64_t elapsed_ticks = 1u;
+	uint64_t now;
+
 	if (!clock_running || clock_handler == NULL) return false;
-	uint64_t now = read_counter();
-	while ((int64_t)(clock_next_deadline - now) <= 0) clock_next_deadline += clock_interval_ticks;
+	now = read_counter();
+	if ((int64_t)(clock_next_deadline - now) <= 0) {
+		elapsed_ticks = (now - clock_next_deadline) / clock_interval_ticks + 1u;
+		clock_next_deadline += elapsed_ticks * clock_interval_ticks;
+	}
 	write_deadline(clock_next_deadline);
 	__asm__ volatile("isb" : : : "memory");
-	clock_handler(clock_context);
+	clock_handler(clock_context, elapsed_ticks);
 	return true;
 }
 
@@ -156,7 +163,7 @@ bool hal_clock_start(uint32_t frequency_hz, hal_clock_handler_t handler, void* c
 	uint64_t counter_hz;
 	uint64_t interval_ticks;
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
-	if (!clock_initialized || frequency_hz == 0u || handler == NULL) {
+	if (!clock_initialized || clock_sealed || frequency_hz == 0u || handler == NULL) {
 		spinlock_unlock_irqrestore(&clock_lock, state);
 		return false;
 	}
@@ -197,6 +204,15 @@ bool hal_clock_start(uint32_t frequency_hz, hal_clock_handler_t handler, void* c
 	return true;
 }
 
+bool hal_clock_seal(void) {
+	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
+	bool success = clock_running && clock_frequency_hz != 0u;
+
+	if (success) clock_sealed = true;
+	spinlock_unlock_irqrestore(&clock_lock, state);
+	return success;
+}
+
 uint32_t hal_clock_frequency(void) {
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
 	uint32_t hz = clock_frequency_hz;
@@ -206,6 +222,10 @@ uint32_t hal_clock_frequency(void) {
 
 void hal_clock_stop(void) {
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
+	if (clock_sealed) {
+		spinlock_unlock_irqrestore(&clock_lock, state);
+		return;
+	}
 	if (clock_initialized) {
 		if (aarch64_gic_local_source_deinit(&timer_source)) {
 			write_timer_control(0u);

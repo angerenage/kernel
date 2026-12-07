@@ -56,6 +56,50 @@ Test(sched, sleep_until_tick_blocks_and_wakes_on_deadline) {
 	reset_test_state();
 }
 
+Test(sched, periodic_clock_loss_releases_and_rejects_deadline_waits) {
+	const struct thread_create_params sleeper_params = {
+		.name = "clock_loss_sleeper",
+		.entry = sched_test_thread_entry,
+		.arg = NULL,
+		.kernel_stack_base = 0x344000u,
+		.kernel_stack_top = 0x348000u,
+		.preferred_cpu = NULL,
+		.detached = false,
+	};
+	const struct thread_create_params worker_params = {
+		.name = "clock_loss_worker",
+		.entry = sched_test_thread_entry,
+		.arg = NULL,
+		.kernel_stack_base = 0x348000u,
+		.kernel_stack_top = 0x34c000u,
+		.preferred_cpu = NULL,
+		.detached = false,
+	};
+	struct thread sleeper;
+	struct thread worker;
+
+	init_bound_bootstrap_cpu();
+	cr_assert(sched_init(), "sched_init failed");
+	cr_assert(sched_start_cpu(cpu_current()), "sched_start_cpu failed");
+	cr_assert(thread_init(&sleeper, &sleeper_params), "thread_init failed for clock-loss sleeper");
+	cr_assert(thread_init(&worker, &worker_params), "thread_init failed for clock-loss worker");
+	cr_assert(sched_make_runnable(&sleeper), "failed to queue clock-loss sleeper");
+	cr_assert(sched_make_runnable(&worker), "failed to queue clock-loss worker");
+	sched_yield();
+	cr_assert_eq(sched_current_thread(), &sleeper);
+	cr_assert(sched_sleep_until_tick(sched_tick_count() + 10u));
+	cr_assert_eq(sched_current_thread(), &worker);
+	cr_assert_eq(sleeper.state, THREAD_STATE_BLOCKED);
+	sleeper.wait_status = THREAD_WAIT_STATUS_PENDING;
+
+	sched_timer_unavailable();
+	cr_assert_eq(sleeper.state, THREAD_STATE_READY, "clock loss must release an armed sleeper");
+	cr_assert_eq(sleeper.wait_status, THREAD_WAIT_STATUS_UNAVAILABLE, "clock loss must remain observable");
+	cr_assert_not(sched_sleep_until_tick(sched_tick_count() + 1u), "new deadline waits must fail after clock loss");
+
+	reset_test_state();
+}
+
 Test(sched, pending_interrupt_aborts_interruptible_wait_handoff) {
 	const struct thread_create_params params = {
 		.name = "interrupted_waiter",

@@ -24,6 +24,7 @@ static hal_clock_handler_t clock_handler;
 static void* clock_context;
 static bool clock_initialized;
 static bool clock_running;
+static bool clock_sealed;
 static uint32_t clock_frequency_hz;
 static uint64_t monotonic_frequency_hz;
 static struct spinlock clock_lock = SPINLOCK_INIT_CLASS("clock_lock", SPINLOCK_ORDER_CLOCK, SPINLOCK_FLAG_IRQSAVE);
@@ -123,7 +124,7 @@ bool hal_clock_start(uint32_t frequency_hz, hal_clock_handler_t handler, void* c
 	uint64_t ecfg;
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
 
-	if (!clock_initialized || frequency_hz == 0u || handler == NULL) {
+	if (!clock_initialized || clock_sealed || frequency_hz == 0u || handler == NULL) {
 		spinlock_unlock_irqrestore(&clock_lock, state);
 		return false;
 	}
@@ -166,6 +167,15 @@ bool hal_clock_start(uint32_t frequency_hz, hal_clock_handler_t handler, void* c
 	return true;
 }
 
+bool hal_clock_seal(void) {
+	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
+	bool success = clock_running && clock_frequency_hz != 0u;
+
+	if (success) clock_sealed = true;
+	spinlock_unlock_irqrestore(&clock_lock, state);
+	return success;
+}
+
 uint32_t hal_clock_frequency(void) {
 	uint32_t hz;
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
@@ -178,6 +188,10 @@ uint32_t hal_clock_frequency(void) {
 void hal_clock_stop(void) {
 	uint64_t ecfg;
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
+	if (clock_sealed) {
+		spinlock_unlock_irqrestore(&clock_lock, state);
+		return;
+	}
 
 	if (!clock_initialized) {
 		spinlock_unlock_irqrestore(&clock_lock, state);
@@ -207,6 +221,6 @@ bool clock_handle_irq(const struct exception_frame* frame) {
 	if (ecode != 0u || (frame->estat & LOONGARCH64_TIMER_INT_MASK) == 0u) return false;
 
 	csrwr(LOONGARCH64_TICLR_CLEAR, LOONGARCH64_CSR_TICLR);
-	clock_handler(clock_context);
+	clock_handler(clock_context, 1u);
 	return true;
 }

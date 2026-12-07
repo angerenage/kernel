@@ -85,6 +85,7 @@ enum thread_wait_status {
 	THREAD_WAIT_STATUS_TIMED_OUT,
 	THREAD_WAIT_STATUS_CANCELED,
 	THREAD_WAIT_STATUS_INTERRUPTED,
+	THREAD_WAIT_STATUS_UNAVAILABLE,
 };
 
 /* Parameters used to initialize a non-idle thread descriptor. */

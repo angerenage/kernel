@@ -30,6 +30,7 @@ static hal_clock_handler_t clock_handler;
 static void* clock_context;
 static bool clock_initialized;
 static bool clock_running;
+static bool clock_sealed;
 static uint32_t clock_frequency_hz;
 static uint64_t clock_interval_ticks;
 static uint64_t clock_next_deadline;
@@ -113,14 +114,16 @@ static bool set_timer(uint64_t next_deadline) {
 	return ret.error == 0;
 }
 
-static void program_next_deadline(void) {
+static uint64_t program_next_deadline(void) {
+	uint64_t elapsed_ticks = 1u;
 	uint64_t now = read_time();
 
-	while ((int64_t)(clock_next_deadline - now) <= 0) {
-		clock_next_deadline += clock_interval_ticks;
+	if ((int64_t)(clock_next_deadline - now) <= 0) {
+		elapsed_ticks = (now - clock_next_deadline) / clock_interval_ticks + 1u;
+		clock_next_deadline += elapsed_ticks * clock_interval_ticks;
 	}
 
-	(void)set_timer(clock_next_deadline);
+	return set_timer(clock_next_deadline) ? elapsed_ticks : 0u;
 }
 
 void hal_clock_init(void) {
@@ -151,7 +154,7 @@ bool hal_clock_start(uint32_t frequency_hz, hal_clock_handler_t handler, void* c
 	uint64_t sie;
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
 
-	if (!clock_initialized || frequency_hz == 0u || handler == NULL) {
+	if (!clock_initialized || clock_sealed || frequency_hz == 0u || handler == NULL) {
 		spinlock_unlock_irqrestore(&clock_lock, state);
 		return false;
 	}
@@ -206,6 +209,15 @@ bool hal_clock_start(uint32_t frequency_hz, hal_clock_handler_t handler, void* c
 	return true;
 }
 
+bool hal_clock_seal(void) {
+	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
+	bool success = clock_running && clock_frequency_hz != 0u;
+
+	if (success) clock_sealed = true;
+	spinlock_unlock_irqrestore(&clock_lock, state);
+	return success;
+}
+
 uint32_t hal_clock_frequency(void) {
 	uint32_t hz;
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
@@ -218,6 +230,10 @@ uint32_t hal_clock_frequency(void) {
 void hal_clock_stop(void) {
 	uint64_t sie;
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
+	if (clock_sealed) {
+		spinlock_unlock_irqrestore(&clock_lock, state);
+		return;
+	}
 
 	if (!clock_initialized) {
 		spinlock_unlock_irqrestore(&clock_lock, state);
@@ -240,7 +256,10 @@ void hal_clock_stop(void) {
 
 bool clock_handle_irq(const struct exception_frame* frame) {
 	bool is_interrupt;
+	hal_clock_handler_t handler;
+	void* context;
 	uint64_t code;
+	uint64_t elapsed_ticks;
 
 	if (!clock_running || clock_handler == NULL || frame == NULL) return false;
 
@@ -248,7 +267,20 @@ bool clock_handle_irq(const struct exception_frame* frame) {
 	code = frame->scause & RISCV64_SCAUSE_CODE_MASK;
 	if (!is_interrupt || code != RISCV64_SCAUSE_SUPERVISOR_TIMER) return false;
 
-	program_next_deadline();
-	clock_handler(clock_context);
+	handler = clock_handler;
+	context = clock_context;
+	elapsed_ticks = program_next_deadline();
+	if (elapsed_ticks == 0u) {
+		uint64_t sie = read_sie();
+
+		write_sie(sie & ~RISCV64_SIE_STIE);
+		clock_running = false;
+		clock_frequency_hz = 0u;
+		clock_interval_ticks = 0u;
+		clock_next_deadline = 0u;
+		clock_handler = NULL;
+		clock_context = NULL;
+	}
+	handler(context, elapsed_ticks);
 	return true;
 }

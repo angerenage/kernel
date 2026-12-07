@@ -94,8 +94,9 @@ struct kernel_selftest_clock_scope {
 };
 
 static __attribute__((unused))
-void kernel_selftest_clock_noop_handler(void* ctx) {
+void kernel_selftest_clock_noop_handler(void* ctx, uint64_t elapsed_ticks) {
 	(void)ctx;
+	(void)elapsed_ticks;
 }
 
 static __attribute__((unused))

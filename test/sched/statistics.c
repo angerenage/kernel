@@ -80,3 +80,31 @@ Test(sched, per_cpu_stats_track_local_switch_preempt_and_yield_counts) {
 
 	reset_test_state();
 }
+
+Test(sched, delayed_periodic_delivery_accounts_every_elapsed_tick) {
+	const struct thread_create_params worker_params = {
+		.name = "delayed_worker",
+		.entry = sched_test_thread_entry,
+		.arg = NULL,
+		.kernel_stack_base = 0x329000u,
+		.kernel_stack_top = 0x32d000u,
+		.preferred_cpu = NULL,
+		.detached = false,
+	};
+	struct thread worker;
+	struct sched_cpu_stats stats;
+
+	init_bound_bootstrap_cpu();
+	cr_assert(sched_init(), "sched_init failed");
+	cr_assert(sched_start_cpu(cpu_current()), "sched_start_cpu failed");
+	cr_assert(thread_init(&worker, &worker_params), "thread_init failed for delayed worker");
+	sched_set_current(cpu_current(), &worker);
+
+	sched_tick_advance(7u);
+	cr_assert_eq(sched_tick_count(), 7u, "global time must include every elapsed interval");
+	cr_assert(sched_get_cpu_stats(cpu_current(), &stats), "sched_get_cpu_stats failed");
+	cr_assert_eq(stats.total_ticks, 7u, "total accounting must include every elapsed interval");
+	cr_assert_eq(stats.thread_ticks, 7u, "thread accounting must include every elapsed interval");
+
+	reset_test_state();
+}

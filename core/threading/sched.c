@@ -42,6 +42,7 @@ static struct spinlock sched_sleep_lock =
 		(struct spinlock)SPINLOCK_INIT_CLASS("sched_sleep_lock", SPINLOCK_ORDER_SCHED, SPINLOCK_FLAG_IRQSAVE);
 static struct thread* sched_sleep_head;
 static uint64_t sched_ticks;
+static bool sched_timer_available;
 
 static struct sched_cpu_state* sched_state_for_cpu(const struct cpu* cpu);
 
@@ -130,10 +131,6 @@ static void sched_charge_current_timeslice_ticks(struct cpu* cpu, uint64_t tick_
 	if (cpu != cpu_current()) (void)sched_kick_remote(cpu);
 }
 
-static void sched_charge_current_timeslice(struct cpu* cpu) {
-	sched_charge_current_timeslice_ticks(cpu, 1u);
-}
-
 static struct sched_cpu_state* sched_state_for_cpu(const struct cpu* cpu) {
 	if (cpu == NULL || cpu->index >= SCHED_MAX_CPU_COUNT) return NULL;
 	if (!sched_cpu_state[cpu->index].present) return NULL;
@@ -191,10 +188,6 @@ static void sched_account_cpu_ticks(struct cpu* cpu, uint64_t tick_count) {
 		(void)__atomic_fetch_add(&state->stats.kernel_ticks, tick_count, __ATOMIC_RELAXED);
 		break;
 	}
-}
-
-static void sched_account_cpu_tick(struct cpu* cpu) {
-	sched_account_cpu_ticks(cpu, 1u);
 }
 
 static struct cpu* sched_default_cpu(void) {
@@ -603,6 +596,7 @@ bool sched_init(void) {
 	}
 	sched_sleep_head = NULL;
 	sched_ticks = 0u;
+	sched_timer_available = true;
 
 	for (size_t i = 0; i < cpu_total; i++) {
 		struct cpu* cpu = cpu_by_index(i);
@@ -851,6 +845,10 @@ bool sched_sleep_until_tick(uint64_t deadline_tick) {
 	if (current == NULL || thread_is_idle(current) || thread_is_terminated(current)) return false;
 
 	state = spinlock_lock_irqsave(&sched_sleep_lock);
+	if (!sched_timer_available) {
+		spinlock_unlock_irqrestore(&sched_sleep_lock, state);
+		return false;
+	}
 	if (deadline_tick <= sched_ticks) {
 		spinlock_unlock_irqrestore(&sched_sleep_lock, state);
 		return true;
@@ -878,18 +876,22 @@ bool sched_sleep_until_tick(uint64_t deadline_tick) {
 	sched_dispatch_next(cpu);
 	wait_status = sched_thread_wait_status_load(current);
 	sched_thread_wait_status_store(current, THREAD_WAIT_STATUS_NONE);
-	(void)wait_status;
-	return true;
+	return wait_status != THREAD_WAIT_STATUS_UNAVAILABLE;
 }
 
 void sched_tick(void) {
+	sched_tick_advance(1u);
+}
+
+void sched_tick_advance(uint64_t elapsed_ticks) {
 	struct thread* due = NULL;
 	struct irq_state state;
 	uint64_t now;
 
-	sched_account_cpu_tick(cpu_current());
+	if (elapsed_ticks == 0u) return;
+	sched_account_cpu_ticks(cpu_current(), elapsed_ticks);
 	state = spinlock_lock_irqsave(&sched_sleep_lock);
-	sched_ticks++;
+	sched_ticks += elapsed_ticks;
 	now = sched_ticks;
 	spinlock_unlock_irqrestore(&sched_sleep_lock, state);
 
@@ -930,17 +932,52 @@ void sched_tick(void) {
 		(void)sched_make_waiter_runnable(due);
 	}
 
-	sched_charge_current_timeslice(cpu_current());
+	sched_charge_current_timeslice_ticks(cpu_current(), elapsed_ticks);
 }
 
 void sched_tick_remote(struct cpu* cpu) {
+	sched_tick_remote_advance(cpu, 1u);
+}
+
+void sched_tick_remote_advance(struct cpu* cpu, uint64_t elapsed_ticks) {
 	struct sched_cpu_state* state;
-	if (cpu == NULL || cpu == cpu_current()) return;
+	if (cpu == NULL || cpu == cpu_current() || elapsed_ticks == 0u) return;
 	state = sched_state_for_cpu(cpu);
 	if (state == NULL) return;
 
-	(void)__atomic_fetch_add(&state->pending_ticks, 1u, __ATOMIC_RELEASE);
+	(void)__atomic_fetch_add(&state->pending_ticks, elapsed_ticks, __ATOMIC_RELEASE);
 	(void)sched_kick_remote(cpu);
+}
+
+void sched_timer_unavailable(void) {
+	struct irq_state state;
+
+	state = spinlock_lock_irqsave(&sched_sleep_lock);
+	sched_timer_available = false;
+	spinlock_unlock_irqrestore(&sched_sleep_lock, state);
+
+	for (;;) {
+		struct thread* blocked;
+
+		state = spinlock_lock_irqsave(&sched_sleep_lock);
+		blocked = sched_sleep_head;
+		if (blocked != NULL) {
+			sched_sleep_head = blocked->sleep_queue_next;
+			blocked->sleep_queue_next = NULL;
+		}
+		spinlock_unlock_irqrestore(&sched_sleep_lock, state);
+		if (blocked == NULL) break;
+		if (!sched_thread_wait_status_transition(blocked, THREAD_WAIT_STATUS_PENDING, THREAD_WAIT_STATUS_UNAVAILABLE))
+			continue;
+		if (blocked->blocked_queue != NULL) {
+			struct thread_wait_queue* queue = blocked->blocked_queue;
+
+			state = spinlock_lock_irqsave(&queue->lock);
+			(void)sched_wait_queue_remove_locked(queue, blocked);
+			spinlock_unlock_irqrestore(&queue->lock, state);
+		}
+		(void)sched_make_waiter_runnable(blocked);
+	}
 }
 
 bool sched_block_current_locked(
@@ -1094,7 +1131,7 @@ bool sched_block_current_until_locked(struct thread_wait_queue* queue, enum thre
 	}
 
 	spinlock_lock(&sched_sleep_lock);
-	if (deadline_tick <= sched_ticks) {
+	if (!sched_timer_available || deadline_tick <= sched_ticks) {
 		spinlock_unlock(&sched_sleep_lock);
 		spinlock_unlock_irqrestore(&queue->lock, queue_irq_state);
 		return false;

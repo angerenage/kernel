@@ -214,21 +214,27 @@ static void kernel_run_selftests(void) {
 }
 #endif
 
-static void boot_ap_wait_tick(void* ctx) {
+static void boot_ap_wait_tick(void* ctx, uint64_t elapsed_ticks) {
 	(void)ctx;
-	kernel_cpu_boot_wait_tick();
+	if (elapsed_ticks == 0u) boot_fail("kernel: AP wait clock failed");
+	kernel_cpu_boot_wait_advance(elapsed_ticks);
 }
 
-static void boot_clock_tick(void* ctx) {
+static void boot_clock_tick(void* ctx, uint64_t elapsed_ticks) {
 	(void)ctx;
+	if (elapsed_ticks == 0u) {
+		printf("kernel: periodic clock lost\n");
+		sched_timer_unavailable();
+		return;
+	}
 
 	dma_fault_poll();
-	sched_tick();
+	sched_tick_advance(elapsed_ticks);
 	for (size_t i = 0; i < cpu_count(); i++) {
 		struct cpu* cpu = cpu_by_index(i);
 
 		if (cpu == NULL || cpu == cpu_current() || cpu_state_get(cpu) != CPU_STATE_ONLINE) continue;
-		sched_tick_remote(cpu);
+		sched_tick_remote_advance(cpu, elapsed_ticks);
 	}
 }
 
@@ -255,12 +261,14 @@ static void boot_start_diagnostics_reporter(void) {
 static void boot_start_timer_counter(void) {
 	if (!hal_clock_start(KERNEL_TIMER_HZ, boot_clock_tick, NULL)) {
 		printf("kernel: boot clock unavailable\n");
+		sched_timer_unavailable();
 	}
 	else {
 		boot_timer_frequency_hz = hal_clock_frequency();
 		if (boot_timer_frequency_hz == 0u) {
 			printf("kernel: boot clock frequency unavailable\n");
 			hal_clock_stop();
+			sched_timer_unavailable();
 		}
 	}
 	if (!time_monotonic_init()) printf("kernel: monotonic clock unavailable\n");

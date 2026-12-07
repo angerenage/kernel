@@ -42,7 +42,10 @@ syscall_result_t syscall_sleep_ms(
 	if (!time_tick_deadline_from_ms(sched_tick_count(), (uint64_t)arg0, frequency, &deadline_tick)) {
 		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
 	}
-	if (!sched_sleep_until_tick(deadline_tick)) return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+	if (!sched_sleep_until_tick(deadline_tick)) {
+		return syscall_result_error(
+				hal_clock_frequency() == 0u ? SYSCALL_STATUS_UNAVAILABLE : SYSCALL_STATUS_FAILED, 0u);
+	}
 	return syscall_result_ok(0u);
 }
 

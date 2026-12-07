@@ -15,6 +15,7 @@ static hal_clock_handler_t clock_handler;
 static void* clock_context;
 static bool clock_running;
 static bool clock_initialized;
+static bool clock_sealed;
 static struct hal_interrupt_source_state timer_source;
 static uint32_t clock_frequency_hz;
 static uint32_t clock_vector = UINT32_MAX;
@@ -79,7 +80,7 @@ bool hal_clock_start(uint32_t frequency_hz, hal_clock_handler_t handler, void* c
 	uint32_t actual_frequency_hz;
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
 
-	if (!clock_initialized || frequency_hz == 0u || handler == NULL) {
+	if (!clock_initialized || clock_sealed || frequency_hz == 0u || handler == NULL) {
 		spinlock_unlock_irqrestore(&clock_lock, state);
 		return false;
 	}
@@ -130,6 +131,15 @@ bool hal_clock_start(uint32_t frequency_hz, hal_clock_handler_t handler, void* c
 	return true;
 }
 
+bool hal_clock_seal(void) {
+	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
+	bool success = clock_running && clock_frequency_hz != 0u;
+
+	if (success) clock_sealed = true;
+	spinlock_unlock_irqrestore(&clock_lock, state);
+	return success;
+}
+
 uint32_t hal_clock_frequency(void) {
 	uint32_t hz;
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
@@ -141,6 +151,10 @@ uint32_t hal_clock_frequency(void) {
 
 void hal_clock_stop(void) {
 	struct irq_state state = spinlock_lock_irqsave(&clock_lock);
+	if (clock_sealed) {
+		spinlock_unlock_irqrestore(&clock_lock, state);
+		return;
+	}
 
 	if (!clock_initialized) {
 		spinlock_unlock_irqrestore(&clock_lock, state);
@@ -163,6 +177,6 @@ bool clock_handle_irq(unsigned vector) {
 
 	ctx = __atomic_load_n(&clock_context, __ATOMIC_ACQUIRE);
 
-	handler(ctx);
+	handler(ctx, 1u);
 	return true;
 }

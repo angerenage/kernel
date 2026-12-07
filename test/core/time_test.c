@@ -98,6 +98,9 @@ Test(core_time, scheduler_ticks_are_used_as_the_fallback) {
 	cr_assert_eq(time_monotonic_resolution_ns(), 10000000u);
 	cr_assert(time_monotonic_now(&now));
 	cr_assert_eq(now, 0u);
+	cr_assert_not(hal_clock_start(250u, NULL, NULL));
+	hal_clock_stop();
+	cr_assert_eq(hal_clock_frequency(), 100u);
 
 	sched_tick();
 	sched_tick();

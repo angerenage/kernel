@@ -65,8 +65,8 @@ static bool kernel_cpu_wait_until_online(struct cpu* cpu, uint64_t timeout_ticks
 	}
 }
 
-void kernel_cpu_boot_wait_tick(void) {
-	(void)__atomic_add_fetch(&cpu_boot_wait_ticks, 1u, __ATOMIC_RELEASE);
+void kernel_cpu_boot_wait_advance(uint64_t elapsed_ticks) {
+	(void)__atomic_add_fetch(&cpu_boot_wait_ticks, elapsed_ticks, __ATOMIC_RELEASE);
 }
 
 bool kernel_cpu_boot_init(uintptr_t boot_stack_base, uintptr_t boot_stack_top) {

@@ -82,7 +82,7 @@ bool time_monotonic_init(void) {
 	}
 
 	frequency = hal_clock_frequency();
-	if (frequency == 0u) return false;
+	if (frequency == 0u || !hal_clock_seal()) return false;
 	monotonic_origin = sched_tick_count();
 	monotonic_frequency = frequency;
 	__atomic_store_n(&monotonic_source, MONOTONIC_SOURCE_SCHEDULER, __ATOMIC_RELEASE);
