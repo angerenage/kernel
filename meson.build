@@ -56,6 +56,8 @@ freestanding_c_args = [
 	'-ffreestanding', '-fno-builtin', '-nostdinc',
 ]
 
+hosted_test_suites = []
+
 subdir('toolchain/meson')
 
 platform_kernel_objects = []

@@ -158,7 +158,7 @@ if platform == 'pc_x86_64'
 	)
 endif
 
-test_suites = [
+test_suites = hosted_test_suites + [
 	{
 		'name': 'init',
 		'sources': files(
@@ -925,13 +925,23 @@ if build_machine.cpu_family() == 'x86_64'
 endif
 
 foreach t : test_suites
+	test_link_target = t.get('link_target', 'core')
+	if test_link_target == 'base'
+		test_link_with = base_test_lib
+	elif test_link_target == 'core'
+		test_link_with = core_test_lib
+	else
+		error('unknown hosted test link target: ' + test_link_target)
+	endif
+	test_link_with = t.get('link_with', test_link_with)
+
 	exe = executable(
 		t['name'] + '_test',
 		sources: t['sources'],
 		native: true,
 		include_directories: [test_inc] + t.get('include_directories', []),
 		dependencies: [criterion, threads],
-		link_with: t.get('link_with', core_test_lib),
+		link_with: test_link_with,
 		c_args: test_common_c_args + t.get('c_args', []),
 		link_args: test_common_link_args,
 		install: false,
