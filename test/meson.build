@@ -160,17 +160,6 @@ endif
 
 test_suites = hosted_test_suites + [
 	{
-		'name': 'init',
-		'sources': files(
-			'init/arguments.c',
-			'../userspace/programs/init/arguments.c',
-			'../userspace/programs/init/supervisor_policy.c',
-		),
-		'link_with': base_test_lib,
-		'include_directories': [include_directories('../userspace/include')],
-		'suites': ['unit', 'userspace'],
-	},
-	{
 		'name': 'loader_lifecycle',
 		'sources': files(
 			'loader/lifecycle.c',

@@ -1,15 +1,15 @@
 init_elf = executable('init.elf',
 	sources : files(
-		'main.c',
-		'init_crt0.c',
-		'arguments.c',
-		'configuration.c',
-		'launcher.c',
-		'device_manager.c',
-		'serial_stream.c',
-		'root_pivot.c',
-		'supervisor.c',
-		'supervisor_policy.c',
+		'src/main.c',
+		'src/init_crt0.c',
+		'src/arguments.c',
+		'src/configuration.c',
+		'src/launcher.c',
+		'src/device_manager.c',
+		'src/serial_stream.c',
+		'src/root_pivot.c',
+		'src/supervisor.c',
+		'src/supervisor_policy.c',
 	),
 	c_args : userspace_c_args,
 	include_directories : userspace_inc,
@@ -21,3 +21,17 @@ init_elf = executable('init.elf',
 )
 
 userspace_programs += init_elf
+
+if get_option('tests')
+	hosted_test_suites += [{
+		'name': 'init',
+		'sources': files(
+			'test/arguments.c',
+			'src/arguments.c',
+			'src/supervisor_policy.c',
+		),
+		'include_directories': [include_directories('../../include')],
+		'link_target': 'base',
+		'suites': ['unit', 'userspace'],
+	}]
+endif

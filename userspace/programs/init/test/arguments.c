@@ -1,11 +1,11 @@
-#include "../../userspace/programs/init/arguments.h"
+#include "../src/arguments.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 #include <criterion/criterion.h>
 
-#include "../../userspace/programs/init/supervisor_policy.h"
+#include "../src/supervisor_policy.h"
 
 Test(init_arguments, validates_exact_argument_payload) {
 	static const char valid[] = "first\0second=value\0third\0";
