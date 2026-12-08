@@ -10,7 +10,7 @@ The object, capability, channel, process, and pending-call registries are `struc
 
 Channel request and lifecycle queues use `channel->lock` plus the request ring's internal lock. Activity signaling occurs after the channel lock is released. Pending-call state does not use the topology lock. It uses atomic state, record references, and its completion semaphore.
 
-Callbacks have different locking rules. Kernel zero-grant callbacks run after the topology lock is released. Grant-change callbacks run synchronously while it is held. Final object destruction callbacks run when the last object reference is released and the object is already unpublished.
+Callbacks have different locking rules. Kernel zero-grant callbacks run after the topology lock is released. Grant-change callbacks run synchronously after the topology mutation releases that lock, with retained object and capability references. Their arguments are the change record captured while the lock was held. If another change arrives during the callback, dispatch rechecks the record under the lock and invokes the callback again with the newer state. Final object destruction callbacks run when the last object reference is released and the object is already unpublished.
 
 ## Reference ownership
 

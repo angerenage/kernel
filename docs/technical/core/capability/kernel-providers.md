@@ -35,7 +35,7 @@ Kernel resource adapters use three recurring patterns:
 - Process cleanup. Mappings and other process-bound objects inspect a terminating PID and can request routing-object destruction.
 - Grant observation. I/O port resources observe rights reduction and grant removal so process hardware permissions cannot outlive the authorizing grant.
 
-Zero-grant callbacks run outside the topology lock and must recheck with the conditional destroy function. Process-cleanup callbacks run with a retained object reference but without the object-table lock. Grant-change callbacks run under the topology lock and must remain nonblocking with respect to capability topology.
+Zero-grant callbacks run outside the topology lock and must recheck with the conditional destroy function. Process-cleanup callbacks run with a retained object reference but without the object-table lock. Grant-change callbacks run after the topology lock is released, using a retained change record, and may safely enter capability-topology operations.
 
 The concrete adapters and their tests are under `kernel/src/capability/` and `test/kernel_capability/`.
 

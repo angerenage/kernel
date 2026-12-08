@@ -1,5 +1,7 @@
 # Liestra
 
+[![CI](https://github.com/angerenage/liestra/actions/workflows/ci.yml/badge.svg)](https://github.com/angerenage/liestra/actions/workflows/ci.yml)
+
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/liestra-dark.svg">
@@ -16,6 +18,21 @@ The project uses Meson to build bootable Limine images and runs in QEMU and on *
 
 The [architectural documentation](docs/architecture/principles.md) explains these choices and the reasoning behind them.
 
+## Current state
+
+Liestra can boot into an interactive command-line environment, discover hardware, load drivers and services, access files on storage devices, and execute userspace programs.
+
+The system currently provides:
+
+- Multicore scheduling, process isolation, and virtual memory management.
+- Capability-based resource access and inter-process communication.
+- Userspace service discovery, driver management, and process supervision.
+- PCI, USB, and SATA support, with storage and input device drivers.
+- A virtual filesystem with FAT32 read and write support.
+- A graphical text terminal and a shell with pipelines, redirections, and basic utilities.
+
+Development is supported by automated builds, native tests, and kernel selftests across the four target architectures. The system remains experimental, with hardware compatibility and implementation limits varying across architectures.
+
 ## Get started
 
 Clone the repository with its pinned third-party sources, then build and boot the default target:
@@ -23,7 +40,7 @@ Clone the repository with its pinned third-party sources, then build and boot th
 ```sh
 git clone --recurse-submodules https://github.com/angerenage/liestra.git
 cd liestra
-bash scripts/build.sh --arch x86_64
+bash scripts/build.sh --arch x86_64 --no-tests
 bash scripts/run.sh --arch x86_64
 ```
 
@@ -37,15 +54,28 @@ git submodule update --init --recursive
 
 The build produces `build-x86_64/kernel/kernel.elf` and `build-x86_64/kernel.iso`.
 
+## Local system configuration
+
+The tracked `userspace/config/system.yaml` is the default system configuration and selects the QWERTY keyboard layout. To use personal settings without modifying a tracked file, copy it to `userspace/config/system.local.yaml` and edit the copy:
+
+```sh
+cp userspace/config/system.yaml userspace/config/system.local.yaml
+```
+
+Meson embeds `system.local.yaml` as `/boot/system.yaml` when it exists, otherwise it embeds the tracked default. The local file is ignored by Git. Run `build.sh` again after creating, changing, or removing it so Meson reconfigures the image.
+
 ## Dependencies
 
 Install these tools before building:
 
-- **Build tools:** Bash, Git, Make, Meson, and Ninja.
+- **Build tools:** Bash, Git, a host C compiler and development headers, Make, Meson, Ninja, `pkg-config`, Autoconf, and Automake.
 - **LLVM toolchain:** Clang, LLD, `llvm-ar`, `llvm-strip`, `llvm-objcopy`, `llvm-objdump`, and `llvm-readelf`.
-- **Image tools:** mtools, including `mcopy`, `mformat`, and `mmd`, plus `truncate` and xorriso.
+- **Generation and image tools:** Python 3; mtools, including `mcopy`, `mformat`, and `mmd`; `truncate`; and xorriso.
+- **x86_64 image builds:** NASM, required by Limine.
 
-To run an image, install the QEMU system emulator for the target architecture. Hosted tests also require Criterion. The build scripts report missing tools and provide the complete option reference:
+These are tool and command names, not distribution-specific package names. Use the package search of your distribution to install the package that provides each listed command or library header. `bash` and `coreutils` (for `truncate`) are normally part of a base installation.
+
+To run an image, install the QEMU system emulator for the target architecture. Hosted tests are optional and require Criterion, omit `--no-tests` when configuring a test build. The build scripts report missing tools and provide the complete option reference:
 
 ```sh
 bash scripts/build.sh --help

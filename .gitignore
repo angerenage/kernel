@@ -2,6 +2,9 @@
 build*/
 */build*/
 
+# Local build configuration
+userspace/config/system.local.yaml
+
 # Logs and temporary files
 *.log
 *.tmp

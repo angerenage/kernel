@@ -3,6 +3,8 @@ project('kernel', 'c',
 	default_options : ['warning_level=2', 'buildtype=debug']
 )
 
+fs = import('fs')
+
 platform = get_option('platform')
 kernel_selftests = get_option('kernel_selftests')
 kernel_selftests_autorun = get_option('kernel_selftests_autorun')

@@ -1,6 +1,8 @@
 # System configuration and namespace transition
 
-Init reads `userspace/config/system.yaml` as `/boot/system.yaml` from the initial bootfs namespace. `init_configuration_load()` in `userspace/programs/init/src/configuration.c` reads at most 1 MiB. After parsing the configuration document, it asks libyaml for the stream terminator. A second document is rejected even when it is empty.
+Init reads the configuration selected at Meson configure time as `/boot/system.yaml` from the initial bootfs namespace. By default this is the tracked `userspace/config/system.yaml`, which selects the QWERTY keyboard layout. When the Git-ignored `userspace/config/system.local.yaml` exists, Meson uses it instead. `init_configuration_load()` in `userspace/programs/init/src/configuration.c` reads at most 1 MiB. After parsing the configuration document, it asks libyaml for the stream terminator. A second document is rejected even when it is empty.
+
+`system.local.yaml` is intended for machine-specific settings. It must satisfy the same schema as the default configuration. Run `scripts/build.sh` after creating, changing, or removing it so Meson reconfigures the selected input.
 
 ## Accepted schema
 

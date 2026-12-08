@@ -190,8 +190,13 @@ boot_driver_catalog = configure_file(
 	copy : true,
 )
 
+system_configuration_input = 'config/system.yaml'
+if fs.exists('config/system.local.yaml')
+	system_configuration_input = 'config/system.local.yaml'
+endif
+
 system_configuration = configure_file(
-	input : 'config/system.yaml',
+	input : system_configuration_input,
 	output : 'system.yaml',
 	copy : true,
 )

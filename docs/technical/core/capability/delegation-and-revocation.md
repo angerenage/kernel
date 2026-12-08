@@ -59,7 +59,7 @@ Kernel providers implement resource derivation inside their protocol handlers. F
 
 `cap_remove_rights()` accepts only a nonzero subset of the selected grant's current rights. It clears those bits from the grant and every descendant, including descendants for other routing objects. A grant that reaches zero rights remains published and valid until dropped or revoked.
 
-Managed kernel objects with a grant-change callback receive a synchronous callback for each grant whose mask changed. The callback runs while the topology lock is held, so it must not enter a path that attempts to reacquire that lock.
+Managed kernel objects with a grant-change callback receive a synchronous callback for each grant whose mask changed. The topology mutation records the changed rights or removal while holding the topology lock, then releases it before invoking the callback. The callback can therefore enter capability-topology operations. A retained capability reference preserves a removed grant's identity for the callback, but does not restore its authority.
 
 `test/capability/revocation.c` verifies descendant propagation and the continued validity of a zero-rights grant. `test/capability/lifecycle.c` verifies grant-change observations.
 
