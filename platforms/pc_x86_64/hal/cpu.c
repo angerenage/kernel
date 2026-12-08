@@ -150,6 +150,11 @@ void hal_cpu_park(void) {
 	__asm__ volatile("hlt" : : : "memory");
 }
 
+void hal_cpu_idle(void) {
+	/* STI defers recognition of maskable interrupts until after the following HLT. */
+	__asm__ volatile("sti\n\thlt" : : : "memory");
+}
+
 bool hal_cpu_kick(const struct cpu* cpu) {
 	if (cpu == NULL) return false;
 

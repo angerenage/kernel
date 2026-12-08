@@ -52,7 +52,7 @@ Failure is fatal when the discovered topology contains more than one CPU. A sing
 
 `hal_cpu_kick()` sends a scheduler wake request after core code publishes work for another CPU. Acceptance by the controller is reported synchronously, while handling remains asynchronous. Delivery mechanisms and retry behavior are documented in [timers and CPU kicks](timers-and-kicks.md).
 
-`hal_cpu_park()` enters the architecture idle instruction until an event or interrupt permits execution to continue. It does not change the core CPU lifecycle state. Core startup code parks failed application processors permanently, while the scheduler uses the same primitive for ordinary bootstrap-CPU idle execution.
+`hal_cpu_park()` enters the architecture idle instruction without changing the interrupt state. It is used by fatal and permanent parking paths. `hal_cpu_idle()` is the scheduler-specific primitive: after the scheduler checks its run queue with IRQs masked, it enters low power and returns with maskable IRQs enabled. This closes the check-to-sleep race for scheduler kicks. x86_64 uses the architecturally atomic `STI; HLT` sequence; AArch64, RISC-V, and LoongArch wait with IRQs masked, then enable delivery after their wait instruction resumes for a pending interrupt. Both the bootstrap CPU and application processors use this primitive for ordinary idle execution.
 
 Hardware synchronization operations can require remote TLB or cache actions. Their controller and architecture-specific behavior belongs to [paging](paging/index.md), [IOMMU](iommu/index.md), and the relevant interrupt pages rather than the CPU startup contract.
 

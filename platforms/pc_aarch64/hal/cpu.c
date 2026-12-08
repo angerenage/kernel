@@ -111,6 +111,11 @@ void hal_cpu_park(void) {
 	aarch64_cache_poll_sync();
 }
 
+void hal_cpu_idle(void) {
+	/* WFI resumes for a pending IRQ even while DAIF.I is set; unmask it only after waking. */
+	__asm__ volatile("wfi\n\tmsr daifclr, #2" : : : "memory");
+}
+
 bool hal_cpu_kick(const struct cpu* cpu) {
 	bool delivered;
 

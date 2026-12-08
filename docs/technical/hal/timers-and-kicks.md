@@ -39,9 +39,7 @@ The handlers acknowledge or clear their architecture-specific event. They do not
 
 ## Idle interaction
 
-`hal_cpu_park()` uses `hlt`, `wfe`, `wfi`, or `idle 0` according to the architecture. The bootstrap CPU's idle scheduler thread uses this operation.
-
-Application-processor idle loops currently use `spinlock_relax()` instead. `sched_enter_idle()` records that early SMP wake support is not reliable on every backend. AArch64 combines its SGI with `sev` so both the interrupt controller and the event mechanism can wake `wfe`.
+`hal_cpu_park()` uses `hlt`, `wfe`, `wfi`, or `idle 0` according to the architecture for permanent and fatal parking. Ordinary scheduler idle uses `hal_cpu_idle()` on every CPU. The scheduler masks IRQs, verifies its run queue is still empty, then hands off to this primitive. It then waits with IRQs masked and enable them after the wait has resumed for a pending interrupt. Thus a remote kick either makes work visible before the check or remains pending until idle is entered. AArch64 scheduler SGIs also issue `sev` for event-based wake users outside this idle path.
 
 ## Invariants and limits
 

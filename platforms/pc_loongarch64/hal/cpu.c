@@ -116,6 +116,13 @@ void hal_cpu_park(void) {
 	__asm__ volatile("idle 0" : : : "memory");
 }
 
+void hal_cpu_idle(void) {
+	uint64_t crmd;
+
+	/* IDLE resumes for pending interrupts with CRMD.IE clear; enable delivery only after waking. */
+	__asm__ volatile("idle 0\n\tcsrrd %0, 0x0\n\tori %0, %0, 4\n\tcsrwr %0, 0x0" : "=&r"(crmd) : : "memory");
+}
+
 bool hal_cpu_kick(const struct cpu* cpu) {
 	return loongarch64_ipi_send(cpu, LOONGARCH64_IPI_VECTOR_WAKE);
 }

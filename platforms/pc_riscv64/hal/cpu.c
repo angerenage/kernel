@@ -133,6 +133,11 @@ void hal_cpu_park(void) {
 	__asm__ volatile("wfi" : : : "memory");
 }
 
+void hal_cpu_idle(void) {
+	/* WFI may resume for a pending interrupt while SIE is clear. */
+	__asm__ volatile("wfi\n\tcsrs sstatus, %0" : : "r"(1ull << 1) : "memory");
+}
+
 bool hal_cpu_kick(const struct cpu* cpu) {
 	struct riscv64_sbi_ret result;
 

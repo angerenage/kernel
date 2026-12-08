@@ -43,6 +43,10 @@ void hal_cpu_park(void) {
 	abort();
 }
 
+void hal_cpu_idle(void) {
+	abort();
+}
+
 struct dt_node dt_root(void) {
 	return dt_initialized ? (struct dt_node){.id = 0u} : DT_NODE_INVALID;
 }

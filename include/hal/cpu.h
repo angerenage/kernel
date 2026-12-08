@@ -88,5 +88,8 @@ bool hal_cpu_prepare_smp(void);
 /* Park the current CPU in the architecture's low-level idle instruction until the next external wake event. */
 void hal_cpu_park(void);
 
+/* Enter scheduler idle after a masked-IRQ wake check and returns with IRQs enabled. */
+void hal_cpu_idle(void);
+
 /* Request that cpu observe newly queued work and report whether delivery was accepted. */
 bool hal_cpu_kick(const struct cpu* cpu);

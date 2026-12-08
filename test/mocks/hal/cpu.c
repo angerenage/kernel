@@ -74,6 +74,9 @@ bool hal_cpu_prepare_smp(void) {
 void hal_cpu_park(void) {
 }
 
+void hal_cpu_idle(void) {
+}
+
 bool hal_cpu_kick(const struct cpu* cpu) {
 	if (cpu == NULL || cpu->index >= 64u) return false;
 

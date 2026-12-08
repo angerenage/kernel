@@ -1401,24 +1401,13 @@ void sched_enter_idle(void) {
 	}
 
 	for (;;) {
+		irq_disable_local();
 		if (sched_run_queue_depth(cpu) != 0u) {
+			irq_enable_local();
 			sched_yield();
 			continue;
 		}
 
-		/*
-		 * Some early SMP backends do not yet provide a reliable cross-CPU
-		 * wakeup path for parked APs.
-		 * Polling here keeps application
-		 * processors responsive to remotely enqueued work until their wake
-
-		 * * mechanism is fully wired up.
-		 */
-		if (cpu != NULL && cpu->role == CPU_ROLE_AP) {
-			spinlock_relax();
-			continue;
-		}
-
-		hal_cpu_park();
+		hal_cpu_idle();
 	}
 }
