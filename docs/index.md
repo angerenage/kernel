@@ -1,3 +1,9 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/liestra-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/liestra-light.svg">
+  <img alt="Liestra" src="assets/liestra-light.svg" width="224">
+</picture>
+
 # Project documentation
 
 The documentation has three layers. Architecture pages explain the system model and intended boundaries. Development pages describe project-wide implementation practices. Technical pages document behavior verified in the current source.

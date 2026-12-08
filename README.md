@@ -1,6 +1,14 @@
-# Kernel
+# Liestra
 
-This kernel is an experimental microkernel project targeting `x86_64`, `aarch64`, `riscv64`, and `loongarch64`.
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/liestra-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/liestra-light.svg">
+  <img alt="Liestra" src="docs/assets/liestra-light.svg" width="320">
+</picture>
+</p>
+
+Liestra is an experimental microkernel project targeting `x86_64`, `aarch64`, `riscv64`, and `loongarch64`.
 
 My goal is to build a *pragmatic* and portable system that limits the complexity and dependencies between its components while leaving as much freedom as possible in their implementation. The microkernel architecture is a means to achieve this, rather than a set of constraints to follow at all costs (hence the *pragmatic* side).
 
@@ -13,8 +21,8 @@ The [architectural documentation](docs/architecture/principles.md) explains thes
 Clone the repository with its pinned third-party sources, then build and boot the default target:
 
 ```sh
-git clone --recurse-submodules https://github.com/angerenage/kernel.git
-cd kernel
+git clone --recurse-submodules https://github.com/angerenage/liestra.git
+cd liestra
 bash scripts/build.sh --arch x86_64
 bash scripts/run.sh --arch x86_64
 ```
