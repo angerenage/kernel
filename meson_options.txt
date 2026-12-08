@@ -63,5 +63,5 @@ option('kernel_trace_transport',
 
 option('crash_server_url',
 	type : 'string',
-	value : '',
+	value : 'https://angerenage.fr/crash',
 	description : 'Base URL used to print browser-decodable crash frame links.')
