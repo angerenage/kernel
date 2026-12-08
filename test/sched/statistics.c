@@ -108,3 +108,118 @@ Test(sched, delayed_periodic_delivery_accounts_every_elapsed_tick) {
 
 	reset_test_state();
 }
+
+Test(sched, remote_idle_ticks_do_not_kick_or_charge_the_next_thread) {
+	struct cpu* bsp;
+	struct cpu* ap;
+	struct thread worker;
+	struct sched_cpu_stats stats;
+
+	sched_regression_init_dual_cpu(&bsp, &ap);
+	hal_cpu_mock_reset_kicks();
+
+	sched_tick_remote_advance(ap, 0u);
+	sched_tick_remote_advance(ap, 7u);
+	sched_tick_remote(ap);
+	cr_assert_eq(hal_cpu_mock_kick_count(ap), 0u, "idle ticks must not kick the AP");
+	cr_assert_eq(sched_tick_count(), 0u, "remote ticks must not advance global time");
+	cr_assert(sched_get_cpu_stats(ap, &stats));
+	cr_assert_eq(stats.total_ticks, 8u);
+	cr_assert_eq(stats.idle_ticks, 8u);
+	cr_assert_eq(stats.thread_ticks, 0u);
+	cr_assert_eq(stats.kernel_ticks, 0u);
+	cr_assert(sched_get_cpu_stats(bsp, &stats));
+	cr_assert_eq(stats.total_ticks, 0u, "remote accounting must not affect the BSP");
+
+	sched_regression_init_thread(&worker, "idle_wake", 0x330000u, THREAD_PRIORITY_DEFAULT, ap, NULL);
+	worker.timeslice_ticks = 4u;
+	worker.timeslice_remaining = 4u;
+	cr_assert(sched_make_runnable(&worker));
+	cr_assert_eq(hal_cpu_mock_kick_count(ap), 1u, "runnable work must still wake the AP");
+	cpu_bind_current(ap);
+	cr_assert(sched_handle_interrupt_exit());
+	cr_assert_eq(sched_current_thread(), &worker);
+	cr_assert_eq(worker.timeslice_remaining, 4u);
+	cr_assert(sched_get_cpu_stats(ap, &stats));
+	cr_assert_eq(stats.total_ticks, 8u, "idle ticks must not be accounted twice at wakeup");
+
+	cpu_bind_current(bsp);
+	sched_tick_remote(ap);
+	cr_assert_eq(hal_cpu_mock_kick_count(ap), 2u, "an active AP still needs a tick kick");
+	cr_assert_eq(worker.timeslice_remaining, 4u, "the BSP must not charge the AP timeslice");
+	cpu_bind_current(ap);
+	cr_assert(!sched_handle_interrupt_exit());
+	cr_assert_eq(worker.timeslice_remaining, 3u);
+	cr_assert(sched_get_cpu_stats(ap, &stats));
+	cr_assert_eq(stats.total_ticks, 9u);
+	cr_assert_eq(stats.idle_ticks, 8u);
+	cr_assert_eq(stats.thread_ticks, 1u);
+
+	sched_regression_reset();
+}
+
+Test(sched, remote_idle_tick_retries_failed_runnable_kick) {
+	struct cpu* bsp;
+	struct cpu* ap;
+	struct thread worker;
+	struct sched_cpu_stats stats;
+
+	sched_regression_init_dual_cpu(&bsp, &ap);
+	hal_cpu_mock_reset_kicks();
+	hal_cpu_mock_fail_next_kicks(3u);
+	sched_regression_init_thread(&worker, "idle_retry", 0x334000u, THREAD_PRIORITY_DEFAULT, ap, NULL);
+	cr_assert(sched_make_runnable(&worker));
+	cr_assert_eq(hal_cpu_mock_kick_count(ap), 3u);
+	cr_assert(sched_reschedule_pending(ap));
+
+	sched_tick_remote_advance(ap, 5u);
+	cr_assert_eq(hal_cpu_mock_kick_count(ap), 4u, "timer must retry an outstanding wake request");
+	cr_assert(sched_get_cpu_stats(ap, &stats));
+	cr_assert_eq(stats.idle_ticks, 5u);
+	cr_assert_eq(stats.kick_failure_count, 1u);
+
+	cpu_bind_current(ap);
+	cr_assert(sched_handle_interrupt_exit());
+	cr_assert_eq(sched_current_thread(), &worker);
+	cr_assert(sched_get_cpu_stats(ap, &stats));
+	cr_assert_eq(stats.total_ticks, 5u);
+	cr_assert_eq(stats.thread_ticks, 0u);
+
+	sched_regression_reset();
+}
+
+Test(sched, remote_idle_tick_retries_older_pending_ticks) {
+	struct cpu* bsp;
+	struct cpu* ap;
+	struct thread worker;
+	struct sched_cpu_stats stats;
+
+	sched_regression_init_dual_cpu(&bsp, &ap);
+	sched_regression_init_thread(&worker, "pending_tick", 0x338000u, THREAD_PRIORITY_DEFAULT, ap, NULL);
+	cpu_bind_current(ap);
+	sched_set_current(ap, &worker);
+	cpu_bind_current(bsp);
+	hal_cpu_mock_reset_kicks();
+	hal_cpu_mock_fail_next_kicks(3u);
+	sched_tick_remote(ap);
+	cr_assert_eq(hal_cpu_mock_kick_count(ap), 3u);
+
+	/* Model the target returning to idle before consuming the older tick. */
+	cpu_bind_current(ap);
+	sched_set_current(ap, sched_idle_thread(ap));
+	cpu_bind_current(bsp);
+	sched_tick_remote(ap);
+	cr_assert_eq(hal_cpu_mock_kick_count(ap), 4u, "older pending ticks must still be delivered");
+
+	cpu_bind_current(ap);
+	cr_assert(!sched_handle_interrupt_exit());
+	cr_assert(sched_get_cpu_stats(ap, &stats));
+	cr_assert_eq(stats.total_ticks, 2u, "both ticks must be accounted exactly once");
+	cpu_bind_current(bsp);
+	sched_tick_remote(ap);
+	cr_assert_eq(hal_cpu_mock_kick_count(ap), 4u, "quiet idle must stop receiving tick kicks");
+	cr_assert(sched_get_cpu_stats(ap, &stats));
+	cr_assert_eq(stats.total_ticks, 3u);
+
+	sched_regression_reset();
+}

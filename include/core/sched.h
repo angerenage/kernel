@@ -92,10 +92,10 @@ void sched_tick(void);
 /* Advance scheduler timers by elapsed_ticks in one operation. */
 void sched_tick_advance(uint64_t elapsed_ticks);
 
-/* Publish one scheduler tick for a remote CPU; the target consumes it locally on interrupt exit. */
+/* Account one idle tick remotely, or publish a tick for the target to consume on interrupt exit. */
 void sched_tick_remote(struct cpu* cpu);
 
-/* Publish elapsed_ticks scheduler ticks for a remote CPU. */
+/* Account elapsed idle ticks without a kick unless pending work needs one; otherwise publish ticks to the target. */
 void sched_tick_remote_advance(struct cpu* cpu, uint64_t elapsed_ticks);
 
 /* Fail every armed deadline wait and reject new ones after periodic clock loss. */

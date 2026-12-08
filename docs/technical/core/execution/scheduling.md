@@ -42,13 +42,13 @@ The default slice is four local scheduler ticks. `sched_tick()` advances by one,
 
 Timer and kick handlers do not switch immediately in arbitrary interrupt code. `sched_handle_interrupt_exit()` consumes pending remote ticks, observes the reschedule flag, requeues an eligible current thread, and dispatches before the architecture restores the interrupted frame.
 
-The bootstrap timer path calls `sched_tick_remote_advance()` for other online CPUs with the elapsed interval count. The target records pending ticks and receives the same bounded HAL kick sequence used for runnable work. The target accounts those ticks at its own interrupt exit, which keeps its run-queue and current-thread state local.
+The bootstrap timer path calls `sched_tick_remote_advance()` for other online CPUs with the elapsed interval count. If the published activity is idle, the source accounts the idle ticks directly and skips the kick unless a reschedule request or older pending ticks remain. Otherwise it publishes pending ticks and requests the same bounded HAL kick sequence used for runnable work. The target consumes pending ticks at its own interrupt exit, keeping timeslice and current-thread state local.
 
 There is no scheduler policy for dynamic base-priority changes. `sched_set_thread_effective_priority()` exists for mutex inheritance and reorders a ready thread when needed.
 
 ## Idle execution
 
-`sched_start_cpu()` installs the embedded idle descriptor as current. The bootstrap idle loop uses the HAL park operation. Application-processor idle loops currently poll with `spinlock_relax()` because the source notes that early SMP wake support is not reliable on all backends.
+`sched_start_cpu()` installs the embedded idle descriptor as current. Each CPU's scheduler idle loop masks local interrupts, checks its run queue, and uses `hal_cpu_idle()` when no runnable thread is available.
 
 The idle descriptor has minimum priority, no allocated kernel stack, and cannot be joined, detached, canceled, blocked, or reaped. CPU bootstrap and scheduler startup integration are described in [kernel initialization](../../kernel/initialization.md).
 

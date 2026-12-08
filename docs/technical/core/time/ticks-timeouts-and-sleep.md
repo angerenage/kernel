@@ -11,8 +11,8 @@ At normal boot, `boot_clock_tick()` in `kernel/src/init.c` is the periodic HAL c
 3. It removes every deadline entry due at the new tick and makes each winning waiter runnable.
 4. It charges the local current thread's timeslice.
 5. `boot_clock_tick()` calls `sched_tick_remote_advance()` for every other online CPU with the same count.
-6. Each remote CPU accumulates an atomic pending-tick count and receives a scheduler kick.
-7. The target consumes those ticks and handles preemption in `sched_handle_interrupt_exit()`.
+6. Idle samples are accounted directly in the remote CPU's statistics. A kick is needed only for a pending reschedule or older pending ticks. Non-idle samples accumulate in the atomic pending-tick count and request a scheduler kick.
+7. The target consumes pending ticks and handles preemption in `sched_handle_interrupt_exit()`.
 
 Only the local scheduler advance changes the global deadline domain. Remote accounting does not increment `sched_ticks` again. One hardware callback can represent multiple global timeout ticks while distributing the same accounting count to all online CPUs.
 

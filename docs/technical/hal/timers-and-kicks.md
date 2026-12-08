@@ -16,11 +16,11 @@ The runtime callback is `boot_clock_tick()` in `kernel/src/init.c`. Periodic del
 
 1. `sched_tick_advance()` advances the global tick count and expires due sleep and timed-wait records.
 2. The callback charges the current CPU's running thread for every elapsed interval.
-3. For each other `ONLINE` CPU, `sched_tick_remote_advance()` increments that CPU's pending-tick count and requests a kick.
-4. The target leaves user or idle execution through its platform interrupt path.
+3. For each other `ONLINE` CPU, `sched_tick_remote_advance()` samples the published activity. Idle samples are accounted directly without queuing a timeslice charge. Non-idle samples increment the pending-tick count and request a kick.
+4. Idle targets are kicked only if a reschedule request or older pending ticks remain, runnable work continues to send its own kick. A kicked target enters its platform interrupt path.
 5. `sched_handle_interrupt_exit()` consumes pending ticks on the target CPU and performs requested preemption when useful work is runnable.
 
-The timer handler does not manipulate a remote CPU's run queue or current-thread state. Atomic pending state carries the count to the owning CPU. A source-loss report instead moves armed deadline waiters back to runnable state and leaves untimed scheduler work available.
+The timer handler does not manipulate a remote CPU's run queue or current-thread state. Atomic idle counters record idle samples directly, atomic pending state carries non-idle ticks to the owning CPU. A source-loss report instead moves armed deadline waiters back to runnable state and leaves untimed scheduler work available.
 
 ## CPU kick contract
 

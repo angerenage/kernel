@@ -164,18 +164,8 @@ static bool sched_activate_thread_address_space(const struct thread* previous, c
 	return address_space_activate(next_space);
 }
 
-static void sched_account_cpu_ticks(struct cpu* cpu, uint64_t tick_count) {
-	struct sched_cpu_state* state;
-	enum sched_cpu_activity activity;
-	uint32_t activity_value;
-
-	state = sched_state_for_cpu(cpu);
-	if (state == NULL || tick_count == 0u) return;
-
+static void sched_account_cpu_activity_ticks(struct sched_cpu_state* state, uint32_t activity, uint64_t tick_count) {
 	(void)__atomic_fetch_add(&state->stats.total_ticks, tick_count, __ATOMIC_RELAXED);
-	activity_value = __atomic_load_n(&state->activity, __ATOMIC_ACQUIRE);
-	activity = activity_value <= SCHED_CPU_ACTIVITY_IDLE ? (enum sched_cpu_activity)activity_value
-	                                                     : SCHED_CPU_ACTIVITY_KERNEL;
 	switch (activity) {
 	case SCHED_CPU_ACTIVITY_THREAD:
 		(void)__atomic_fetch_add(&state->stats.thread_ticks, tick_count, __ATOMIC_RELAXED);
@@ -188,6 +178,14 @@ static void sched_account_cpu_ticks(struct cpu* cpu, uint64_t tick_count) {
 		(void)__atomic_fetch_add(&state->stats.kernel_ticks, tick_count, __ATOMIC_RELAXED);
 		break;
 	}
+}
+
+static void sched_account_cpu_ticks(struct cpu* cpu, uint64_t tick_count) {
+	struct sched_cpu_state* state = sched_state_for_cpu(cpu);
+
+	if (state == NULL || tick_count == 0u) return;
+
+	sched_account_cpu_activity_ticks(state, __atomic_load_n(&state->activity, __ATOMIC_ACQUIRE), tick_count);
 }
 
 static struct cpu* sched_default_cpu(void) {
@@ -944,6 +942,14 @@ void sched_tick_remote_advance(struct cpu* cpu, uint64_t elapsed_ticks) {
 	if (cpu == NULL || cpu == cpu_current() || elapsed_ticks == 0u) return;
 	state = sched_state_for_cpu(cpu);
 	if (state == NULL) return;
+
+	if (__atomic_load_n(&state->activity, __ATOMIC_ACQUIRE) == SCHED_CPU_ACTIVITY_IDLE) {
+		sched_account_cpu_activity_ticks(state, SCHED_CPU_ACTIVITY_IDLE, elapsed_ticks);
+		if (sched_reschedule_pending(cpu) || __atomic_load_n(&state->pending_ticks, __ATOMIC_ACQUIRE) != 0u) {
+			(void)sched_kick_remote(cpu);
+		}
+		return;
+	}
 
 	(void)__atomic_fetch_add(&state->pending_ticks, elapsed_ticks, __ATOMIC_RELEASE);
 	(void)sched_kick_remote(cpu);
