@@ -102,3 +102,17 @@ userspace_freetype_dep = declare_dependency(
 	link_with : userspace_freetype,
 	include_directories : include_directories('freetype/include'),
 )
+
+license_files += [
+	[files('freetype/LICENSE.TXT')[0], 'FreeType/LICENSE.txt'],
+	[files('freetype/docs/FTL.TXT')[0], 'FreeType/FTL.txt'],
+	[files('freetype/src/bdf/README')[0], 'FreeType/BDF-README.txt'],
+	[files('freetype/src/pcf/README')[0], 'FreeType/PCF-README.txt'],
+	[files('freetype/src/gzip/zlib.h')[0], 'FreeType/notices/zlib.h'],
+	[files('freetype/src/base/fthash.c')[0], 'FreeType/notices/fthash.c'],
+	[files('freetype/include/freetype/internal/fthash.h')[0], 'FreeType/notices/fthash.h'],
+	[files('freetype/src/autofit/ft-hb-ft.c')[0], 'FreeType/notices/ft-hb-ft.c'],
+	[files('freetype/src/autofit/ft-hb-decls.h')[0], 'FreeType/notices/ft-hb-decls.h'],
+	[files('freetype/src/autofit/ft-hb-types.h')[0], 'FreeType/notices/ft-hb-types.h'],
+	[files('freetype/src/autofit/hb-script-list.h')[0], 'FreeType/notices/hb-script-list.h'],
+]

@@ -1,6 +1,8 @@
 # Liestra
 
 [![CI](https://github.com/angerenage/liestra/actions/workflows/ci.yml/badge.svg)](https://github.com/angerenage/liestra/actions/workflows/ci.yml)
+[![Kernel license: GPL-2.0-only](https://img.shields.io/badge/kernel-GPL--2.0--only-blue.svg)](LICENSE.md#kernel--gpl-20-only)
+[![Userspace license: BSD-3-Clause](https://img.shields.io/badge/userspace-BSD--3--Clause-blue.svg)](LICENSE.md#shared-code-and-userspace--bsd-3-clause)
 
 <p align="center">
 <picture>
@@ -129,6 +131,10 @@ The decoder provides a readable representation of the captured machine state, in
 - `test/` contains hosted tests and mocks.
 
 For more details, see the [Layers](docs/architecture/layers.md) documentation.
+
+## Licensing
+
+The kernel is licensed under GPL-2.0-only, shared code and userspace are licensed under BSD-3-Clause. Third-party components retain their own licenses. See [LICENSE.md](LICENSE.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Documentation
 

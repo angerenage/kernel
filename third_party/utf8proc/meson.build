@@ -23,3 +23,7 @@ userspace_utf8proc_dep = declare_dependency(
 	include_directories : include_directories('utf8proc'),
 	compile_args : ['-DUTF8PROC_STATIC'],
 )
+
+license_files += [
+	[files('utf8proc/LICENSE.md')[0], 'utf8proc/LICENSE.md'],
+]

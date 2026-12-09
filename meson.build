@@ -59,6 +59,7 @@ freestanding_c_args = [
 ]
 
 hosted_test_suites = []
+license_files = []
 
 subdir('toolchain/meson')
 
@@ -124,12 +125,25 @@ foreach userspace_module : userspace_boot_modules
 	limine_module_args += ['--module', userspace_module]
 endforeach
 
+license_files += [
+	[files('LICENSE.md')[0], 'Liestra/LICENSE.md'],
+	[files('LICENSES/GPL-2.0-only.txt')[0], 'Liestra/LICENSES/GPL-2.0-only.txt'],
+	[files('LICENSES/BSD-3-Clause.txt')[0], 'Liestra/LICENSES/BSD-3-Clause.txt'],
+	[files('THIRD_PARTY_NOTICES.md')[0], 'Liestra/THIRD_PARTY_NOTICES.md'],
+]
+
 root_filesystem_args = []
 foreach userspace_program : userspace_root_programs
 	root_filesystem_args += ['--root-file', userspace_program, 'bin/' + userspace_program.name()]
 endforeach
-foreach root_file : userspace_root_files + license_files
+foreach root_file : userspace_root_files
 	root_filesystem_args += ['--root-file', root_file[0], root_file[1]]
+endforeach
+
+iso_file_args = []
+foreach license_file : license_files
+	root_filesystem_args += ['--root-file', license_file[0], 'share/licenses/' + license_file[1]]
+	iso_file_args += ['--iso-file', license_file[0], 'licenses/' + license_file[1]]
 endforeach
 
 limine_image = custom_target('limine_image',
@@ -143,7 +157,7 @@ limine_image = custom_target('limine_image',
 		'--config', limine_config,
 		'--output', '@OUTPUT@',
 		'--builddir', meson.project_build_root(),
-	] + limine_module_args + root_filesystem_args,
+	] + limine_module_args + root_filesystem_args + iso_file_args,
 	depend_files : [limine_config, limine_script[0]],
 	build_by_default : true
 )

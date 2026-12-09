@@ -37,3 +37,8 @@ userspace_mxml_dep = declare_dependency(
 	link_with : userspace_mxml,
 	include_directories : include_directories('mxml'),
 )
+
+license_files += [
+	[files('mxml/LICENSE')[0], 'Mini-XML/LICENSE.txt'],
+	[files('mxml/NOTICE')[0], 'Mini-XML/NOTICE.txt'],
+]

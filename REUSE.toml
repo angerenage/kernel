@@ -1,0 +1,29 @@
+version = 1
+
+# Path-based metadata avoids adding headers to every source file. Do not use
+# broad third_party/** rules: the upstream submodules keep their own terms.
+# Limine's COPYING and LICENSE-3RDPARTY.md are license/notice files, so REUSE
+# intentionally excludes them from covered-file metadata.
+[[annotations]]
+path = ["core/**", "kernel/**", "platforms/**", "firmware/**", "include/core/**", "include/kernel/**", "include/hal/**", "include/firmware/**", "include/boot/**", "boot/info.c", "boot/meson.build", "boot/limine.conf.in", "boot/limine/backend.h", "boot/limine/boot.c", "boot/limine/requests.c", "boot/limine/requests.h", "boot/limine/mp_entry_*.asm", "test/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2025-2026 Liestra contributors"
+SPDX-License-Identifier = "GPL-2.0-only"
+
+[[annotations]]
+path = ["base/**", "include/base/**", "include/libc/**", "userspace/**", "scripts/**", "toolchain/**", "docs/**", ".github/**", ".githooks/**", ".clang-format", ".editorconfig", ".gitattributes", ".gitignore", ".gitmodules", "meson.build", "meson_options.txt", "README.md", "CONTRIBUTING.md", "LICENSE.md", "THIRD_PARTY_NOTICES.md", "REUSE.toml", "third_party/*/meson.build", "third_party/mxml/config.h.meson", "third_party/uacpi/adapter/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2025-2026 Liestra contributors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["third_party/qrcodegen/qrcodegen.c", "third_party/qrcodegen/qrcodegen.h"]
+precedence = "closest"
+SPDX-FileCopyrightText = "Project Nayuki"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "boot/limine/limine.h"
+precedence = "closest"
+SPDX-FileCopyrightText = "2022-2026 Mintsuki and contributors"
+SPDX-License-Identifier = "0BSD"

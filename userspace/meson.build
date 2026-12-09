@@ -246,7 +246,6 @@ userspace_root_files = [
 	[keyboard_qwerty_layout, 'etc/keyboard_qwerty.xml'],
 	[keyboard_azerty_layout, 'etc/keyboard_azerty.xml'],
 	[commit_mono_regular_font, 'share/fonts/CommitMono.otf'],
-	[commit_mono_license, 'share/licenses/CommitMono-LICENSE.txt'],
 ]
 
 alias_target(

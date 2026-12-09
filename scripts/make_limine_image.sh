@@ -18,6 +18,9 @@ Optional arguments:
   --root-file <source> <destination>
                 File and relative destination to add to the FAT32 root
                 filesystem. May be passed more than once.
+  --iso-file <source> <destination>
+                File and relative destination to add to the ISO filesystem.
+                May be passed more than once.
   --update-limine
                 Refresh the cached Limine clone before building.
   -h, --help    Show this help and exit.
@@ -55,6 +58,8 @@ UPDATE_LIMINE=0
 MODULE_PATHS=()
 ROOT_FILE_PATHS=()
 ROOT_FILE_DESTINATIONS=()
+ISO_FILE_PATHS=()
+ISO_FILE_DESTINATIONS=()
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -87,6 +92,11 @@ while [[ $# -gt 0 ]]; do
 			ROOT_FILE_DESTINATIONS+=( "$3" )
 			shift 3
 			;;
+		--iso-file)
+			ISO_FILE_PATHS+=( "$2" )
+			ISO_FILE_DESTINATIONS+=( "$3" )
+			shift 3
+			;;
 		--update-limine)
 			UPDATE_LIMINE=1
 			shift 1
@@ -114,6 +124,9 @@ for module_path in "${MODULE_PATHS[@]}"; do
 done
 for root_file_path in "${ROOT_FILE_PATHS[@]}"; do
 	[[ -f "$root_file_path" ]] || error "root filesystem file not found: $root_file_path"
+done
+for iso_file_path in "${ISO_FILE_PATHS[@]}"; do
+	[[ -f "$iso_file_path" ]] || error "ISO filesystem file not found: $iso_file_path"
 done
 
 need_cmd git
@@ -465,6 +478,25 @@ create_fat_parent_directories() {
 		fi
 	done
 }
+
+if (( ${#ISO_FILE_PATHS[@]} > 0 )); then
+	declare -A iso_destinations=()
+	log "copying files into the ISO filesystem"
+	for (( index = 0; index < ${#ISO_FILE_PATHS[@]}; index++ )); do
+		iso_file_path="${ISO_FILE_PATHS[$index]}"
+		iso_file_destination="${ISO_FILE_DESTINATIONS[$index]}"
+		validate_root_destination "$iso_file_destination" ||
+			error "invalid ISO filesystem destination: ${iso_file_destination}"
+		destination_key="${iso_file_destination,,}"
+		[[ -z "${iso_destinations[$destination_key]+present}" ]] ||
+			error "duplicate ISO filesystem destination: ${iso_file_destination}"
+		iso_file_abs="$(abspath "$iso_file_path")"
+		iso_destination_path="${iso_root}/${iso_file_destination}"
+		mkdir -p "$(dirname "$iso_destination_path")"
+		cp -f "$iso_file_abs" "$iso_destination_path"
+		iso_destinations[$destination_key]=1
+	done
+fi
 
 if (( ${#ROOT_FILE_PATHS[@]} > 0 )); then
 	log "populating FAT32 root filesystem"

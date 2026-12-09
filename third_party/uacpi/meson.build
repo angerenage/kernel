@@ -57,3 +57,7 @@ userspace_uacpi_dep = declare_dependency(
 	link_with : [userspace_uacpi_adapter, userspace_uacpi_upstream],
 	include_directories : include_directories('uacpi/include', 'adapter/include'),
 )
+
+license_files += [
+	[files('uacpi/LICENSE')[0], 'uACPI/LICENSE.txt'],
+]

@@ -41,3 +41,7 @@ userspace_yaml_dep = declare_dependency(
 	link_with : userspace_yaml,
 	include_directories : include_directories('libyaml/include'),
 )
+
+license_files += [
+	[files('libyaml/License')[0], 'libyaml/LICENSE.txt'],
+]

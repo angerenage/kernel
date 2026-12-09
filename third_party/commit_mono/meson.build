@@ -4,8 +4,6 @@ commit_mono_regular_font = configure_file(
 	copy : true,
 )
 
-commit_mono_license = configure_file(
-	input : 'commit_mono/LICENSE-FONT',
-	output : 'CommitMono-LICENSE.txt',
-	copy : true,
-)
+license_files += [
+	[files('commit_mono/LICENSE-FONT')[0], 'CommitMono/LICENSE-FONT.txt'],
+]
