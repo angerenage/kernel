@@ -159,7 +159,7 @@ run_tests() {
 capture_qemu_profile() {
 	local arch="$1"
 	local build_dir="$2"
-	local output="${PROFILE_OUTPUT:-${build_dir}/kernel-trace-${arch}.pftrace}"
+	local output="${PROFILE_OUTPUT:-${build_dir}/liestra-trace-${arch}.pftrace}"
 	local -a command
 	shift 2
 	command=( bash "$@" --qmp-socket "@QMP_SOCKET@" )
@@ -172,7 +172,7 @@ capture_qemu_profile() {
 		--output "$(abspath "$output")" \
 		--timeout "$PROFILE_TIMEOUT" \
 		--cwd "$REPO_ROOT" \
-		--kernel-elf "${build_dir}/kernel/kernel.elf" \
+		--kernel-elf "${build_dir}/kernel/liestra-${arch}.elf" \
 		-- "${command[@]}"
 }
 
@@ -237,7 +237,7 @@ run_kernel_selftests() {
 	local arch="$1"
 	local build_dir="$2"
 	local timeout_seconds="$3"
-	local log_file="${build_dir}/kernel-selftest-${arch}.log"
+	local log_file="${build_dir}/liestra-selftest-${arch}.log"
 	local qemu_pid=""
 	local outcome="timeout"
 	local qemu_status=0

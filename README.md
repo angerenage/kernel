@@ -52,7 +52,7 @@ For another architecture or a build of every supported target, see [Build, run, 
 git submodule update --init --recursive
 ```
 
-The build produces `build-x86_64/kernel/kernel.elf` and `build-x86_64/kernel.iso`.
+The build produces `build-x86_64/kernel/liestra-x86_64.elf` and `build-x86_64/liestra-x86_64.iso`. Other targets use their architecture name in the same paths.
 
 ## Local system configuration
 

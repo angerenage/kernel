@@ -1,6 +1,6 @@
 # Kernel composition and syscall boundary
 
-The `kernel/` component links the portable core, boot and firmware state, one HAL backend, kernel capability providers, syscall handlers, diagnostics, and the first-process loader into `kernel.elf`.
+The `kernel/` component links the portable core, boot and firmware state, one HAL backend, kernel capability providers, syscall handlers, diagnostics, and the first-process loader into `liestra-<arch>.elf`.
 
 Initialization sequencing is documented in [kernel initialization](initialization.md). ELF ownership and rollback are documented in [initial userspace launch](userspace-launch.md). This page focuses on the integration code that connects architecture entry to portable syscall handlers.
 

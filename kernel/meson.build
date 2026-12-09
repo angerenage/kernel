@@ -115,7 +115,7 @@ if kernel_selftests
 	kernel_objs += kernel_selftest_sources
 endif
 
-kernel_elf = executable('kernel.elf',
+kernel_elf = executable('liestra-' + platform_limine_arch + '.elf',
 	sources : kernel_objs,
 	c_args : kernel_c_args,
 	include_directories : kernel_inc,

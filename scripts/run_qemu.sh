@@ -9,7 +9,7 @@ Required arguments:
   --arch        Target architecture (x86_64, aarch64, riscv64, loongarch64).
 
 Optional arguments:
-  --builddir    Meson build directory containing kernel.iso.
+  --builddir    Meson build directory containing liestra-<arch>.iso.
                 Defaults to <repo>/build-<arch>.
   --build-root  Directory that contains per-architecture build directories.
                 Defaults to the repository root.
@@ -327,7 +327,7 @@ if [[ -z "$BUILD_DIR" ]]; then
 fi
 
 BUILD_DIR="$(abspath "$BUILD_DIR")"
-ISO_PATH="${BUILD_DIR}/kernel.iso"
+ISO_PATH="${BUILD_DIR}/liestra-${TARGET_ARCH}.iso"
 [[ -f "$ISO_PATH" ]] || error "kernel ISO not found: $ISO_PATH (use --builddir <path> if you are not using the default build-${TARGET_ARCH} directory)"
 DEBUG_LOG_PATH="${BUILD_DIR}/qemu-${TARGET_ARCH}.debug.log"
 
@@ -515,7 +515,7 @@ if [[ "$qemu_bin" == *.exe ]]; then
 			break
 		fi
 		if [[ "${qemu_args[i]}" == file=* ]]; then
-			qemu_args[i]="file=${ISO_PATH},${qemu_args[i]#file=${BUILD_DIR}/kernel.iso,}"
+			qemu_args[i]="file=${ISO_PATH},${qemu_args[i]#file=${BUILD_DIR}/liestra-${TARGET_ARCH}.iso,}"
 		fi
 	done
 

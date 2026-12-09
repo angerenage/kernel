@@ -1,4 +1,4 @@
-project('kernel', 'c',
+project('liestra', 'c',
 	version : '0.1.0',
 	default_options : ['warning_level=2', 'buildtype=debug']
 )
@@ -128,13 +128,13 @@ root_filesystem_args = []
 foreach userspace_program : userspace_root_programs
 	root_filesystem_args += ['--root-file', userspace_program, 'bin/' + userspace_program.name()]
 endforeach
-foreach root_file : userspace_root_files
+foreach root_file : userspace_root_files + license_files
 	root_filesystem_args += ['--root-file', root_file[0], root_file[1]]
 endforeach
 
 limine_image = custom_target('limine_image',
 	input : kernel_elf,
-	output : 'kernel.iso',
+	output : 'liestra-' + platform_limine_arch + '.iso',
 	command : [
 		bash,
 		limine_script[0],

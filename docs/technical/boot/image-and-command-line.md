@@ -1,12 +1,12 @@
 # Image construction and command line
 
-The build generates one `kernel.iso` containing the kernel, Limine configuration, boot modules, and a separate FAT32 root filesystem. The responsible files are the root `meson.build`, `boot/limine.conf.in`, and `scripts/make_limine_image.sh`.
+The build generates one `liestra-<arch>.iso` containing the kernel, Limine configuration, boot modules, and a separate FAT32 root filesystem. The responsible files are the root `meson.build`, `boot/limine.conf.in`, and `scripts/make_limine_image.sh`.
 
 ## Kernel and protocol configuration
 
-`kernel/meson.build` links one freestanding, non-PIE `kernel.elf`. The selected platform contributes its entry assembly and HAL objects at configure time. The linker uses `kernel/linker.ld`, a maximum page size of 4 KiB, and a SHA-1 build ID.
+`kernel/meson.build` links one freestanding, non-PIE `liestra-<arch>.elf`. The selected platform contributes its entry assembly and HAL objects at configure time. The linker uses `kernel/linker.ld`, a maximum page size of 4 KiB, and a SHA-1 build ID.
 
-`boot/limine.conf.in` defines one default Limine entry with a three-second menu timeout. The kernel path is `boot():/kernel.elf`. Meson substitutes the generated command line.
+`boot/limine.conf.in` defines one default Limine entry with a three-second menu timeout. The kernel is staged inside the ISO as `kernel.elf`; the kernel path is `boot():/kernel.elf`. Meson substitutes the generated command line.
 
 The image script pins Limine v12.9.3. Its comment records that v12.9.4 BIOS images hang under QEMU with SeaBIOS. The cached Limine checkout and build are keyed by architecture and target toolchain settings.
 
