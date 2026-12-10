@@ -15,7 +15,7 @@ The output wrappers reject null pointers locally with `SYSCALL_STATUS_BAD_ARGUME
 
 `sleep_ms()` returns `UNAVAILABLE` when no periodic frequency is active or the source is lost while the caller waits, `BAD_ARGUMENT` when the requested deadline cannot be represented, and `FAILED` when the scheduler refuses the block for another reason. The monotonic syscall returns `UNAVAILABLE` when the source was not initialized or its selected hardware counter cannot be read.
 
-The tick syscall does not return the configured frequency. Raw tick values are useful for diagnostics, but the userspace API does not provide a complete conversion contract. `monotonic_time_ns()` is the only userspace interface expressed in a fixed unit.
+The tick syscall does not return the configured frequency. Raw tick values are useful for diagnostics, but the userspace API does not provide a complete conversion contract. `monotonic_time_ns()` is the only direct userspace interface expressed in a fixed unit.
 
 Limine's boot-time UTC snapshot is exposed to the userspace through the private `BOOT_TIME` kernel resource.
 
@@ -40,7 +40,7 @@ This subsystem is provisional. In particular, the implementation currently has:
 - one global scheduler deadline list with linear ordered insertion
 - a fixed 100 Hz production request in `kernel/src/init.c`
 - tick-rounded sleeps rather than high-resolution hardware deadlines
-- no real-time clock, civil time, clock adjustment, or suspend accounting
+- no real-time clock, clock adjustment, or suspend accounting
 - no userspace clock-resolution or periodic-frequency query
 - no runtime source reselection after monotonic initialization
 - no per-CPU independently programmed scheduler timers

@@ -75,6 +75,7 @@ userspace_runtime_sources = files(
 	'runtime/stdio.c',
 	'runtime/startup.c',
 	'runtime/stream.c',
+	'runtime/time.c',
 	'runtime/unistd.c',
 )
 
@@ -158,6 +159,7 @@ subdir('programs/ls')
 subdir('programs/mkdir')
 subdir('programs/rm')
 subdir('programs/cat')
+subdir('programs/time')
 subdir('programs/shell')
 subdir('programs/registry')
 subdir('programs/init')

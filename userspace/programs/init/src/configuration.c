@@ -49,6 +49,24 @@ static enum init_configuration_status parse_text_input(
 	return have_layout ? INIT_CONFIGURATION_OK : INIT_CONFIGURATION_INVALID;
 }
 
+static enum init_configuration_status parse_time(
+		struct init_configuration* configuration, yaml_document_t* document, const yaml_node_t* node) {
+	bool have_timezone = false;
+	if (node == NULL || node->type != YAML_MAPPING_NODE) return INIT_CONFIGURATION_INVALID;
+	for (yaml_node_pair_t* pair = node->data.mapping.pairs.start; pair != node->data.mapping.pairs.top; pair++) {
+		yaml_node_t* key = yaml_document_get_node(document, pair->key);
+		yaml_node_t* value = yaml_document_get_node(document, pair->value);
+		if (!scalar_equal(key, "timezone") || have_timezone || value == NULL || value->type != YAML_SCALAR_NODE ||
+				value->data.scalar.length == 0u || value->data.scalar.length >= sizeof(configuration->timezone) ||
+				memchr(value->data.scalar.value, '\0', value->data.scalar.length) != NULL)
+			return INIT_CONFIGURATION_INVALID;
+		memcpy(configuration->timezone, value->data.scalar.value, value->data.scalar.length);
+		configuration->timezone[value->data.scalar.length] = '\0';
+		have_timezone = true;
+	}
+	return have_timezone ? INIT_CONFIGURATION_OK : INIT_CONFIGURATION_INVALID;
+}
+
 static bool service_character(char value) {
 	return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9') ||
 	       value == '_' || value == '-' || value == '.';
@@ -142,6 +160,7 @@ static enum init_configuration_status parse_document(
 	enum init_configuration_status status;
 	bool have_version = false;
 	bool have_text_input = false;
+	bool have_time = false;
 	bool have_mounts = false;
 
 	if (root == NULL || root->type != YAML_MAPPING_NODE) return INIT_CONFIGURATION_INVALID;
@@ -160,6 +179,12 @@ static enum init_configuration_status parse_document(
 			status = parse_text_input(configuration, document, value);
 			if (status != INIT_CONFIGURATION_OK) return status;
 		}
+		else if (scalar_equal(key, "time")) {
+			if (have_time) return INIT_CONFIGURATION_INVALID;
+			have_time = true;
+			status = parse_time(configuration, document, value);
+			if (status != INIT_CONFIGURATION_OK) return status;
+		}
 		else if (scalar_equal(key, "mounts")) {
 			if (have_mounts) return INIT_CONFIGURATION_INVALID;
 			have_mounts = true;
@@ -168,7 +193,8 @@ static enum init_configuration_status parse_document(
 		}
 		else return INIT_CONFIGURATION_INVALID;
 	}
-	return have_version && have_text_input && have_mounts ? INIT_CONFIGURATION_OK : INIT_CONFIGURATION_INVALID;
+	return have_version && have_text_input && have_time && have_mounts ? INIT_CONFIGURATION_OK
+	                                                                   : INIT_CONFIGURATION_INVALID;
 }
 
 static enum init_configuration_status parser_failure(const yaml_parser_t* parser) {

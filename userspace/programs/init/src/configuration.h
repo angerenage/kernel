@@ -6,6 +6,7 @@
 #include <base/cap.h>
 
 #define INIT_CONFIGURATION_LAYOUT_PATH_CAPACITY 256u
+#define INIT_CONFIGURATION_TIMEZONE_CAPACITY 64u
 #define INIT_CONFIGURATION_MAX_MOUNTS 16u
 #define INIT_CONFIGURATION_SERVICE_CAPACITY 64u
 #define INIT_CONFIGURATION_MOUNT_PATH_CAPACITY 256u
@@ -28,6 +29,7 @@ enum init_configuration_status {
 /* System-wide settings selected before launching bootstrap programs. */
 struct init_configuration {
 	char text_input_layout[INIT_CONFIGURATION_LAYOUT_PATH_CAPACITY];
+	char timezone[INIT_CONFIGURATION_TIMEZONE_CAPACITY];
 	size_t mount_count;
 	struct init_mount_configuration mounts[INIT_CONFIGURATION_MAX_MOUNTS];
 };

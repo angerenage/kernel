@@ -4,6 +4,11 @@ text_input:
   keyboard_layout: "/etc/keyboard_qwerty.xml"
   #keyboard_layout: "/etc/keyboard_azerty.xml"
 
+time:
+  # UTC or a fixed offset in ±HH:MM form, e.g. "+01:00".
+  timezone: "UTC"
+  # timezone: "+01:00"
+
 mounts:
   # Fixed FAT volume UUID assigned by the image creation script.
   - uuid: "4b52-4e4c"
