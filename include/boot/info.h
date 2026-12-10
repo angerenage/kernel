@@ -64,11 +64,13 @@ struct boot_info {
 	uintptr_t rsdp_address;
 	uintptr_t dtb_address;
 	uint64_t monotonic_counter_frequency_hz;
+	int64_t boot_time_unix_seconds;
 	const struct boot_module* modules;
 	size_t module_count;
 	const char* command_line;
 	struct boot_framebuffer framebuffer;
 	bool framebuffer_available;
+	bool boot_time_available;
 };
 
 /* Return the published immutable boot snapshot, or NULL before boot_init(). */

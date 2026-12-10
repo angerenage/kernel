@@ -482,6 +482,7 @@ test_suites = hosted_test_suites + [
 			'../kernel/src/capability/memory_allocator.c',
 			'../kernel/src/capability/process.c',
 			'../kernel/src/capability/thread.c',
+			'../kernel/src/capability/boot_time.c',
 			'../kernel/src/capability/boot_module.c',
 			'../kernel/src/capability/boot_resource.c',
 			'../kernel/src/capability/device_tree.c',

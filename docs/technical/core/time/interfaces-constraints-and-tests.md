@@ -17,6 +17,8 @@ The output wrappers reject null pointers locally with `SYSCALL_STATUS_BAD_ARGUME
 
 The tick syscall does not return the configured frequency. Raw tick values are useful for diagnostics, but the userspace API does not provide a complete conversion contract. `monotonic_time_ns()` is the only userspace interface expressed in a fixed unit.
 
+Limine's boot-time UTC snapshot is exposed to the userspace through the private `BOOT_TIME` kernel resource.
+
 All supported targets use 64-bit `uintptr_t`, so the direct syscall result carries the full 64-bit tick or nanosecond value on the current platforms.
 
 ## Guarantees implemented today

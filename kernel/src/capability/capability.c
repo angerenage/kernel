@@ -9,6 +9,7 @@
 #include "../capability/acpi.h"
 #include "../capability/boot_module.h"
 #include "../capability/boot_resource.h"
+#include "../capability/boot_time.h"
 #include "../capability/device_tree.h"
 #include "../capability/dma.h"
 #include "../capability/interrupt.h"
@@ -60,6 +61,8 @@ bool kernel_capability_init(void) {
 #endif
 	kernel_capability_serial_init();
 	kernel_capability_loader_init();
-	if (!kernel_capability_boot_module_provider_init() || !kernel_capability_boot_resources_init()) return false;
+	if (!kernel_capability_boot_module_provider_init() || !kernel_capability_boot_resources_init() ||
+			!kernel_capability_boot_time_init())
+		return false;
 	return kernel_capability_resources_init();
 }

@@ -123,3 +123,16 @@ Test(boot_state, optional_boot_resources_are_validated_and_published) {
 	cr_assert_eq(captured.memory_model, LIMINE_FRAMEBUFFER_RGB);
 	cr_assert_eq(captured.red_mask_shift, 16u);
 }
+
+Test(boot_state, boot_time_is_published_when_limine_supplies_it) {
+	static struct limine_date_at_boot_response date_response = {.timestamp = 1796862271};
+	const struct boot_info* info;
+
+	boot_test_configure_valid_base();
+	date_at_boot_req.response = &date_response;
+
+	cr_assert(boot_init());
+	info = boot_info_get();
+	cr_assert(info->boot_time_available);
+	cr_assert_eq(info->boot_time_unix_seconds, date_response.timestamp);
+}

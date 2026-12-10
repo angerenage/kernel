@@ -1,10 +1,12 @@
 #include "../../kernel/src/capability/kernel_resource.h"
 
+#include <base/boot_time.h>
 #include <base/kernel_resource.h>
 
 #include "../../kernel/src/capability/acpi.h"
 #include "../../kernel/src/capability/boot_module.h"
 #include "../../kernel/src/capability/boot_resource.h"
+#include "../../kernel/src/capability/boot_time.h"
 #include "../../kernel/src/capability/device_tree.h"
 #include "../../kernel/src/capability/loader.h"
 #include "../../kernel/src/capability/serial.h"
@@ -31,6 +33,69 @@ static cap_id_t init_resources(struct kernel_capability_test_context* ctx) {
 #endif
 	kernel_capability_resources_init();
 	return kernel_capability_resources_grant(process_pid(ctx->process));
+}
+
+Test(kernel_capability_resource, boot_time_is_listed_acquired_and_read) {
+	struct kernel_capability_test_context ctx;
+	const struct kernel_resources_list_request list_request = {
+		.header = {.op = KERNEL_RESOURCES_OP_LIST}, .offset = 0u, .capacity = 1u
+	};
+	const struct kernel_resource_acquire_request acquire_request = {
+		.header = {.op = KERNEL_RESOURCES_OP_ACQUIRE}, .id = KERNEL_RESOURCE_TYPE_BOOT_TIME
+	};
+	const struct boot_time_request time_request = {.op = BOOT_TIME_OP_GET};
+	uint8_t list_storage[sizeof(struct kernel_resources_list_response) + sizeof(enum kernel_resource_type)];
+	struct kernel_resources_list_response* list_response = (void*)list_storage;
+	struct kernel_resource_acquire_response acquire_response;
+	struct boot_time_response time_response;
+	cap_id_t root_cap;
+	syscall_result_t result;
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/resources-boot-time");
+	boot_mock_set_boot_time(1796862271);
+	cr_assert(kernel_capability_boot_time_init());
+	cr_assert(kernel_capability_resources_init());
+	root_cap = kernel_capability_resources_grant(process_pid(ctx.process));
+	cr_assert_neq(root_cap, CAP_ID_INVALID);
+	result = kernel_capability_test_call(
+			root_cap, &list_request, sizeof(list_request), list_response, sizeof(list_storage));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(list_response->total, 1u);
+	cr_assert_eq(list_response->returned, 1u);
+	cr_assert_eq(list_response->ids[0], KERNEL_RESOURCE_TYPE_BOOT_TIME);
+	result = kernel_capability_test_call(
+			root_cap, &acquire_request, sizeof(acquire_request), &acquire_response, sizeof(acquire_response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	result = kernel_capability_test_call(
+			acquire_response.cap, &time_request, sizeof(time_request), &time_response, sizeof(time_response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(time_response.unix_seconds, 1796862271);
+	kernel_capability_test_end(&ctx);
+}
+
+Test(kernel_capability_resource, boot_time_read_reports_unavailable_without_a_boot_date) {
+	struct kernel_capability_test_context ctx;
+	const struct kernel_resource_acquire_request acquire_request = {
+		.header = {.op = KERNEL_RESOURCES_OP_ACQUIRE}, .id = KERNEL_RESOURCE_TYPE_BOOT_TIME
+	};
+	const struct boot_time_request time_request = {.op = BOOT_TIME_OP_GET};
+	struct kernel_resource_acquire_response acquire_response;
+	struct boot_time_response time_response;
+	cap_id_t root_cap;
+	syscall_result_t result;
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/resources-boot-time-unavailable");
+	cr_assert(kernel_capability_boot_time_init());
+	cr_assert(kernel_capability_resources_init());
+	root_cap = kernel_capability_resources_grant(process_pid(ctx.process));
+	cr_assert_neq(root_cap, CAP_ID_INVALID);
+	result = kernel_capability_test_call(
+			root_cap, &acquire_request, sizeof(acquire_request), &acquire_response, sizeof(acquire_response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	result = kernel_capability_test_call(
+			acquire_response.cap, &time_request, sizeof(time_request), &time_response, sizeof(time_response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_UNAVAILABLE);
+	kernel_capability_test_end(&ctx);
 }
 
 Test(kernel_capability_resource, framebuffer_is_listed_only_when_available) {

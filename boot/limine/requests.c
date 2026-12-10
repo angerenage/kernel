@@ -67,6 +67,13 @@ volatile struct limine_dtb_request dtb_req = {
 	.revision = 0,
 };
 
+/* UTC Unix timestamp captured by Limine when this boot began. */
+__attribute__((used, section(".limine_requests")))
+volatile struct limine_date_at_boot_request date_at_boot_req = {
+	.id = LIMINE_DATE_AT_BOOT_REQUEST_ID,
+	.revision = 0,
+};
+
 #if defined(PLATFORM_PC_X86_64)
 /* Invariant TSC frequency, used by the x86-64 monotonic clock backend. */
 __attribute__((used, section(".limine_requests")))

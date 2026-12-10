@@ -92,6 +92,7 @@ kernel_objs = base_sources + core_sources + boot_sources + firmware_sources + ke
 	'src/capability/serial.c',
 	'src/capability/signal.c',
 	'src/capability/thread.c',
+	'src/capability/boot_time.c',
 	'src/capability/dma.c',
 	'src/capability/interrupt.c',
 	'src/elf_loader.c',

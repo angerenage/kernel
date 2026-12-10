@@ -80,6 +80,7 @@ userspace_runtime_sources = files(
 
 userspace_system_sources = files(
 	'system/acpi.c',
+	'system/boot_time.c',
 	'system/capability.c',
 	'system/channel.c',
 	'system/device_tree.c',

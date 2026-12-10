@@ -43,6 +43,7 @@ void kernel_capability_test_serial_set_write_result(bool result);
 void boot_mock_set_modules(const struct boot_module* modules, size_t count);
 void boot_mock_set_framebuffer(const struct boot_framebuffer* framebuffer);
 void boot_mock_set_memory_map(const struct mem_range* ranges, size_t count);
+void boot_mock_set_boot_time(int64_t unix_seconds);
 void boot_mock_reset(void);
 
 void acpi_mock_reset(void);

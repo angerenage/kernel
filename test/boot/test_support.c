@@ -21,6 +21,7 @@ volatile struct limine_memmap_request memmap_req;
 volatile struct limine_hhdm_request hhdm_req;
 volatile struct limine_rsdp_request rsdp_req;
 volatile struct limine_dtb_request dtb_req;
+volatile struct limine_date_at_boot_request date_at_boot_req;
 volatile struct limine_executable_cmdline_request cmdline_req;
 volatile struct limine_executable_address_request exec_addr_req;
 volatile struct limine_module_request module_req;
@@ -106,6 +107,7 @@ void boot_test_reset(void) {
 	memset((void*)&hhdm_req, 0, sizeof(hhdm_req));
 	memset((void*)&rsdp_req, 0, sizeof(rsdp_req));
 	memset((void*)&dtb_req, 0, sizeof(dtb_req));
+	memset((void*)&date_at_boot_req, 0, sizeof(date_at_boot_req));
 	memset((void*)&cmdline_req, 0, sizeof(cmdline_req));
 	memset((void*)&exec_addr_req, 0, sizeof(exec_addr_req));
 	memset((void*)&module_req, 0, sizeof(module_req));

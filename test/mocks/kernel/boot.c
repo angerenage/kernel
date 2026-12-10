@@ -41,6 +41,11 @@ void boot_mock_set_memory_map(const struct mem_range* ranges, size_t count) {
 	mock_boot_info.memory_map_count = count;
 }
 
+void boot_mock_set_boot_time(int64_t unix_seconds) {
+	mock_boot_info.boot_time_unix_seconds = unix_seconds;
+	mock_boot_info.boot_time_available = true;
+}
+
 const struct boot_info* boot_info_get(void) {
 	return &mock_boot_info;
 }
