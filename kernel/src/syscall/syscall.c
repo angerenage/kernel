@@ -7,6 +7,7 @@
 #include "misc.h"
 #include "process.h"
 #include "signal.h"
+#include "system.h"
 #include "thread.h"
 #include "time.h"
 #include "trace.h"
@@ -50,6 +51,8 @@ static syscall_fn_t syscall_table[SYSCALL_COUNT] = {
 
 	[SYSCALL_TRACE_REGISTER] = syscall_trace_register,
 	[SYSCALL_TRACE_EVENT] = syscall_trace_event,
+
+	[SYSCALL_KERNEL_INFO] = syscall_kernel_info,
 
 	[SYSCALL_UPCALL_DROPPED_COUNT] = syscall_upcall_dropped_count,
 };

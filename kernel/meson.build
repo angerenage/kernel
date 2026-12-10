@@ -20,8 +20,17 @@ kernel_ld_args += platform_kernel_link_args
 
 kernel_inc = [include_directories('../include/libc', '../include', '../'), qrcodegen_inc]
 
+# This is diagnostic metadata, so record the time at which Meson configured this build in UTC.
+kernel_build_date = 'unknown'
+date_program = find_program('date', native: true, required: false)
+if date_program.found()
+	kernel_build_date = run_command(date_program, '-u', '+%Y-%m-%dT%H:%M:%SZ', check: true).stdout().strip()
+endif
+
 kernel_build_config_data = configuration_data()
 kernel_build_config_data.set('KERNEL_GIT_COMMIT', '@KERNEL_GIT_COMMIT@')
+kernel_build_config_data.set('KERNEL_RELEASE', meson.project_version())
+kernel_build_config_data.set('KERNEL_BUILD_DATE', kernel_build_date)
 kernel_build_config_data.set('KERNEL_CRASH_SERVER_URL', crash_server_url)
 kernel_build_config_template = configure_file(
 	input: 'config.h.in',
@@ -41,6 +50,8 @@ if git_program.found()
 else
 	kernel_build_config_data = configuration_data()
 	kernel_build_config_data.set('KERNEL_GIT_COMMIT', 'unknown')
+	kernel_build_config_data.set('KERNEL_RELEASE', meson.project_version())
+	kernel_build_config_data.set('KERNEL_BUILD_DATE', kernel_build_date)
 	kernel_build_config_data.set('KERNEL_CRASH_SERVER_URL', crash_server_url)
 	kernel_build_config = configure_file(
 		input: 'config.h.in',
@@ -102,6 +113,7 @@ kernel_objs = base_sources + core_sources + boot_sources + firmware_sources + ke
 	'src/syscall/misc.c',
 	'src/syscall/process.c',
 	'src/syscall/signal.c',
+	'src/syscall/system.c',
 	'src/syscall/syscall.c',
 	'src/syscall/thread.c',
 	'src/syscall/time.c',

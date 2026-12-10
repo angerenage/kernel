@@ -49,6 +49,7 @@ DEFINE_SYSCALL_STUB(syscall_cap_drop, SYSCALL_CAP_DROP)
 DEFINE_SYSCALL_STUB(syscall_cap_unpublish, SYSCALL_CAP_UNPUBLISH)
 DEFINE_SYSCALL_STUB(syscall_trace_register, SYSCALL_TRACE_REGISTER)
 DEFINE_SYSCALL_STUB(syscall_trace_event, SYSCALL_TRACE_EVENT)
+DEFINE_SYSCALL_STUB(syscall_kernel_info, SYSCALL_KERNEL_INFO)
 DEFINE_SYSCALL_STUB(syscall_upcall_dropped_count, SYSCALL_UPCALL_DROPPED_COUNT)
 
 static const uintptr_t ordinary_syscalls[] = {
@@ -82,6 +83,7 @@ static const uintptr_t ordinary_syscalls[] = {
 	SYSCALL_CAP_UNPUBLISH,
 	SYSCALL_TRACE_REGISTER,
 	SYSCALL_TRACE_EVENT,
+	SYSCALL_KERNEL_INFO,
 	SYSCALL_UPCALL_DROPPED_COUNT,
 };
 

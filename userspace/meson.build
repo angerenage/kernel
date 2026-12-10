@@ -87,6 +87,7 @@ userspace_system_sources = files(
 	'system/device_tree.c',
 	'system/display.c',
 	'system/framebuffer.c',
+	'system/kernel_info.c',
 	'system/kernel_resource.c',
 	'system/loader.c',
 	'system/memory.c',

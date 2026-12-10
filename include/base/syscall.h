@@ -53,6 +53,9 @@ enum {
 	SYSCALL_TRACE_REGISTER,
 	SYSCALL_TRACE_EVENT,
 
+	/* Kernel identity */
+	SYSCALL_KERNEL_INFO,
+
 	SYSCALL_COUNT,
 };
 
