@@ -15,6 +15,7 @@ enum memory_backing_span_kind {
 };
 
 struct memory_backing;
+struct memory_charge;
 
 /* Parameters for claiming one fixed physical byte range. */
 struct memory_backing_physical_request {
@@ -46,6 +47,9 @@ struct memory_backing_materialize_request {
 
 /* Create sparse, zero-filled storage with byte capacity size. */
 bool memory_backing_create_anonymous(size_t size, struct memory_backing** out_backing);
+
+/* Attach a retained quota charge to a new anonymous backing before publication. */
+bool memory_backing_set_charge(struct memory_backing* backing, struct memory_charge* charge, size_t charged_bytes);
 
 /* Atomically claim one fixed physical byte range. */
 bool memory_backing_create_physical(

@@ -7,6 +7,7 @@
 #include <base/memory.h>
 
 struct memory;
+struct memory_charge;
 
 enum memory_span_kind {
 	MEMORY_SPAN_HOLE = 0,
@@ -41,6 +42,10 @@ struct memory_materialize_request {
 
 /* Create one sparse anonymous memory with an exact logical byte size. */
 bool memory_create_anonymous(size_t size, struct memory** out_memory);
+
+/* Create sparse anonymous Memory and bind its lifetime to a quota charge. */
+bool memory_create_anonymous_charged(
+		size_t size, struct memory_charge* charge, size_t charged_bytes, struct memory** out_memory);
 
 /* Create one fixed physical memory without modifying its existing contents. */
 bool memory_create_physical(const struct memory_physical_request* request, struct memory** out_memory);

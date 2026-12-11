@@ -22,6 +22,7 @@ A slice may begin or end at arbitrary byte offsets. `memory_range_is_backing_ali
 - a red-black tree of `struct memory_backing_extent` keyed by logical offset
 - size, kind, CPU accessibility, and atomic reference count
 - fixed-physical claim metadata for external ownership tracking
+- an optional retained `memory_charge` and the backing's page-rounded logical charge
 
 An extent records a logical start, size, physical start, and source. PMM-sourced extents are returned to the PMM at final release. External extents are only removed from the external claim registry.
 
@@ -43,6 +44,12 @@ Materialization follows a plan and commit sequence:
 6. Otherwise `commit_pending_locked()` inserts and merges every extent, then increments the generation once.
 
 Failure before commit returns all pending PMM extents and metadata. Already published extents are never removed. Concurrent materializers can allocate duplicate candidates temporarily, but only a generation-matched plan is published. `test/memory_backing/backing.c` verifies atomic allocation failure and concurrent publication of one extent.
+
+## Quota accounting
+
+Anonymous backing may carry one `memory_charge`, a core record independent of any capability implementation. The charge has a byte quota, aggregate logical and materialized counters, and an optional parent. Reserving logical capacity or materialized storage succeeds only if it fits at every level in that chain, a failed reservation rolls back levels already reserved. Derived MemoryAllocator capabilities create nested charges, so a child cannot exceed either its own configured quota or remaining capacity in an ancestor.
+
+Logical capacity is reserved when the backing is created and is rounded to the PMM granule. Materialized usage is reserved only after an extent and its metadata have been obtained, before the extent is zeroed or published. A failed materialization or a stale plan returns those reservations with its pending PMM extents. Final backing release returns each PMM extent's materialized usage, then its logical capacity, and drops the retained charge. This makes `allocated_bytes` the committed sparse capacity and `materialized_bytes` the portion currently represented by PMM pages.
 
 ## Fixed physical ownership
 
@@ -68,7 +75,7 @@ Zero-size transfers validate only the view-relative offset. They accept a null d
 
 Memory and backing reference counts use atomic compare-and-exchange retain and fetch-sub release. Retain fails after the count reaches zero or at overflow. Final `memory_release()` frees the Memory control slot and iteratively releases its parent chain. A root final release calls `memory_backing_release()`.
 
-Final backing release removes an external claim when present, recursively releases every extent, and frees the backing record. The caller must already prevent concurrent queries or materialization. The reference count protects lifetime, while `backing->lock` protects topology. It does not make use of an unretained pointer safe.
+Final backing release removes an external claim when present, recursively releases every extent, returns any anonymous-backing charge, and frees the backing record. The caller must already prevent concurrent queries or materialization. The reference count protects lifetime, while `backing->lock` protects topology. It does not make use of an unretained pointer safe.
 
 Memory, backing, and extent metadata use PMM-backed slab pages. Completely empty slabs are returned to PMM. The slab locks are distinct from backing topology locks so a materialization plan can allocate metadata without holding `backing->lock`.
 

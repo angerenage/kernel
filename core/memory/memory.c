@@ -174,6 +174,20 @@ bool memory_create_anonymous(size_t size, struct memory** out_memory) {
 	return true;
 }
 
+bool memory_create_anonymous_charged(
+		size_t size, struct memory_charge* charge, size_t charged_bytes, struct memory** out_memory) {
+	struct memory* memory;
+
+	if (out_memory != NULL) *out_memory = NULL;
+	if (charge == NULL || charged_bytes == 0u || !memory_create_anonymous(size, &memory)) return false;
+	if (!memory_backing_set_charge(memory->backing, charge, charged_bytes)) {
+		memory_release(memory);
+		return false;
+	}
+	*out_memory = memory;
+	return true;
+}
+
 bool memory_create_physical(const struct memory_physical_request* request, struct memory** out_memory) {
 	struct memory_backing* backing;
 	if (out_memory != NULL) *out_memory = NULL;

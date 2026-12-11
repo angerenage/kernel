@@ -8,6 +8,7 @@
 #include <hal/hcf.h>
 #include <core/capability.h>
 #include <core/memory.h>
+#include <core/memory_charge.h>
 #include <core/pmm.h>
 #include <kernel/capability.h>
 
@@ -18,6 +19,7 @@ struct kernel_memory_allocator {
 	uint64_t reference_count;
 	cap_rights_t memory_rights;
 	uint64_t memory_type_mask;
+	struct memory_charge* charge;
 	bool unrestricted_physical_claims;
 	struct memory_allocator_physical_range* claim_ranges;
 	size_t claim_range_count;
@@ -49,6 +51,7 @@ static void allocator_release(struct kernel_memory_allocator* allocator) {
 		if (old == 0u) hcf();
 		if (old != 1u) return;
 		struct kernel_memory_allocator* parent = allocator->parent;
+		memory_charge_release(allocator->charge);
 		free(allocator->claim_ranges);
 		free(allocator);
 		allocator = parent;
@@ -158,11 +161,31 @@ static syscall_result_t allocator_info(const struct cap_request* req, const stru
 	return cap_kernel_write_response(req, &response, sizeof(response));
 }
 
-static syscall_result_t allocator_alloc(
+static syscall_result_t allocator_stats(
 		const struct cap_request* req, const struct kernel_memory_allocator* allocator) {
+	const struct pmm_info* pmm = pmm_info();
+	const struct memory_allocator_stats response = {
+		.quota_bytes = memory_charge_quota(allocator->charge),
+		.allocated_bytes = memory_charge_allocated(allocator->charge),
+		.materialized_bytes = memory_charge_materialized(allocator->charge),
+		.available_bytes = memory_charge_available(allocator->charge),
+		.allocation_granule = pmm == NULL ? 0u : pmm->allocation_granule,
+	};
+
+	if ((req->rights & CAP_READ) == 0u) return syscall_result_error(SYSCALL_STATUS_DENIED, 0u);
+	if (req->request_size < sizeof(struct memory_allocator_stats_request) ||
+			!cap_kernel_response_fits(req, sizeof(response)))
+		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
+	if (response.materialized_bytes > response.allocated_bytes) return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+	return cap_kernel_write_response(req, &response, sizeof(response));
+}
+
+static syscall_result_t allocator_alloc(const struct cap_request* req, struct kernel_memory_allocator* allocator) {
 	struct memory_allocator_alloc_request request;
 	struct memory_allocator_alloc_response response = {.memory_cap = CAP_ID_INVALID};
 	struct memory* memory;
+	const struct pmm_info* pmm = pmm_info();
+	size_t charged_size;
 	if ((req->rights & CAP_ALLOCATE) == 0u) return syscall_result_error(SYSCALL_STATUS_DENIED, 0u);
 	if (req->request_size < sizeof(request) || !cap_kernel_response_fits(req, sizeof(response)))
 		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
@@ -170,7 +193,13 @@ static syscall_result_t allocator_alloc(
 	if (request.size == 0u) return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
 	if ((allocator->memory_type_mask & (1ull << MEMORY_TYPE_NORMAL)) == 0u)
 		return syscall_result_error(SYSCALL_STATUS_DENIED, 0u);
-	if (!memory_create_anonymous(request.size, &memory)) return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+	if (pmm == NULL || !align_up_size(request.size, pmm->allocation_granule, &charged_size) ||
+			!memory_charge_reserve_allocated(allocator->charge, charged_size))
+		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+	if (!memory_create_anonymous_charged(request.size, allocator->charge, charged_size, &memory)) {
+		memory_charge_release_allocated(allocator->charge, charged_size);
+		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+	}
 	response.memory_cap =
 			kernel_memory_grant(memory, req->caller, CAP_CALL | (allocator->memory_rights & ALLOCATOR_MEMORY_RIGHTS));
 	memory_release(memory);
@@ -220,6 +249,7 @@ static syscall_result_t allocator_derive(const struct cap_request* req, struct k
 	struct kernel_memory_allocator* child;
 	struct capability* parent_cap;
 	size_t range_bytes;
+	size_t quota;
 	if ((req->rights & CAP_DERIVE) == 0u) return syscall_result_error(SYSCALL_STATUS_DENIED, 0u);
 	if (req->request_size < sizeof(header) || !cap_kernel_response_fits(req, sizeof(response)))
 		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
@@ -230,6 +260,9 @@ static syscall_result_t allocator_derive(const struct cap_request* req, struct k
 			(header.allocator_rights & ~req->rights) != 0u || (header.allocator_rights & CAP_CALL) == 0u ||
 			(header.memory_rights & ~parent->memory_rights) != 0u ||
 			(header.memory_type_mask & ~parent->memory_type_mask) != 0u ||
+			(header.normal_memory_quota != 0u &&
+					(header.normal_memory_quota > memory_charge_quota(parent->charge) || pmm_info() == NULL ||
+							(header.normal_memory_quota & (pmm_info()->allocation_granule - 1u)) != 0u)) ||
 			(header.memory_type_mask & ~MEMORY_TYPE_VALID_MASK) != 0u ||
 			((header.flags & MEMORY_ALLOCATOR_DERIVE_INHERIT_CLAIMS) != 0u && header.claim_range_count != 0u))
 		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
@@ -238,6 +271,8 @@ static syscall_result_t allocator_derive(const struct cap_request* req, struct k
 	child->reference_count = 1u;
 	child->memory_rights = header.memory_rights;
 	child->memory_type_mask = header.memory_type_mask;
+	quota = header.normal_memory_quota == 0u ? memory_charge_quota(parent->charge) : header.normal_memory_quota;
+	if (!memory_charge_create(quota, parent->charge, &child->charge)) goto failed;
 	if (!allocator_retain(parent)) goto failed;
 	child->parent = parent;
 	if ((header.allocator_rights & CAP_MANAGE) != 0u && (header.flags & MEMORY_ALLOCATOR_DERIVE_INHERIT_CLAIMS) != 0u) {
@@ -279,6 +314,8 @@ static syscall_result_t allocator_handler(const struct cap_request* req) {
 	switch (header.op) {
 	case MEMORY_ALLOCATOR_OP_INFO:
 		return allocator_info(req, allocator);
+	case MEMORY_ALLOCATOR_OP_STATS:
+		return allocator_stats(req, allocator);
 	case MEMORY_ALLOCATOR_OP_DERIVE:
 		return allocator_derive(req, allocator);
 	case MEMORY_ALLOCATOR_OP_ALLOC:
@@ -297,6 +334,11 @@ bool kernel_memory_allocator_init(void) {
 	root_allocator->reference_count = 1u;
 	root_allocator->memory_rights = ALLOCATOR_MEMORY_RIGHTS;
 	root_allocator->memory_type_mask = MEMORY_TYPE_VALID_MASK;
+	if (!memory_charge_create(pmm_total_size(), NULL, &root_allocator->charge)) {
+		free(root_allocator);
+		root_allocator = NULL;
+		return false;
+	}
 	root_allocator->unrestricted_physical_claims = true;
 	return true;
 }

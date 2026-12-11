@@ -7,6 +7,9 @@
 /* Read the immutable policy of a MemoryAllocator. */
 syscall_status_t memory_allocator_info(cap_id_t allocator_cap, struct memory_allocator_info* out_info);
 
+/* Read the current quota, logical-allocation, and materialized-page usage for a MemoryAllocator. */
+syscall_status_t memory_allocator_stats(cap_id_t allocator_cap, struct memory_allocator_stats* out_stats);
+
 /* Derive a child MemoryAllocator using a complete variable-sized request. */
 syscall_status_t memory_allocator_derive(cap_id_t allocator_cap, const struct memory_allocator_derive_request* request,
 		size_t request_size, cap_id_t* out_allocator_cap);

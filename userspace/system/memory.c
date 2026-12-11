@@ -21,6 +21,12 @@ syscall_status_t memory_allocator_info(cap_id_t allocator_cap, struct memory_all
 	return fixed_call(allocator_cap, &request, sizeof(request), out_info, sizeof(*out_info), MEMORY_ALLOCATOR_OP_INFO);
 }
 
+syscall_status_t memory_allocator_stats(cap_id_t allocator_cap, struct memory_allocator_stats* out_stats) {
+	const struct memory_allocator_stats_request request = {.header = {.op = MEMORY_ALLOCATOR_OP_STATS}};
+	return fixed_call(
+			allocator_cap, &request, sizeof(request), out_stats, sizeof(*out_stats), MEMORY_ALLOCATOR_OP_STATS);
+}
+
 syscall_status_t memory_allocator_derive(cap_id_t allocator_cap, const struct memory_allocator_derive_request* request,
 		size_t request_size, cap_id_t* out_allocator_cap) {
 	struct memory_allocator_derive_response response;

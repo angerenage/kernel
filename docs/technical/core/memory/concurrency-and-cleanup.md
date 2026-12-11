@@ -21,9 +21,10 @@ Address transfer holds one address-space lock throughout validation and backing 
 
 ## Reference invariants
 
-Memory, backing, Mapping, device-space, and Binding counters use atomic retain-unless-zero and final fetch-sub release.
+Memory, backing, quota-charge, Mapping, device-space, and Binding counters use atomic retain-unless-zero and final fetch-sub release.
 
 - A Memory slice retains its immediate parent. Only a root releases the backing.
+- A child quota charge retains its parent, and a charged anonymous backing retains its charge. A charge's final release requires both usage counters to be zero.
 - An active Mapping owns one Mapping reference and one Memory reference.
 - A Mapping caller or mapping capability may retain descriptor metadata after unmap, but detached metadata no longer owns Memory.
 - A process owns its embedded address space structurally. Code that needs it across process teardown retains the process.
@@ -40,6 +41,7 @@ The layers provide the following rollback behavior:
 
 - PMM allocation, claim, and free validate before bitmap mutation. Failure leaves PMM accounting unchanged.
 - Anonymous materialization allocates unpublished pending extents. A stale topology generation or allocation failure returns all pending pages. Published extents remain.
+- Logical and materialized quota reservations span a charge and its ancestors. If a later level rejects a reservation, earlier levels are returned before the allocation fails.
 - CPU and IOMMU page-table operations use `paging_transaction` to restore modified slots and free the correct new or retired table pages.
 - Device projection removes an already mapped IOMMU prefix if a later physical run fails.
 - Core Mapping placement failure discards the unpublished Mapping and its Memory retain.
@@ -78,7 +80,7 @@ The subsystem has these practical limits:
 - Page-table transaction logs use inline records and can allocate additional PMM pages. Failure to grow the log aborts the hardware operation.
 - Process and device virtual placement is limited by reported address widths and the sentinel use of address zero.
 - DMA context IDs and source IDs are limited by controller-reported bit widths.
-- There is no per-process or per-capability memory quota.
+- Normal anonymous Memory is limited by the quota of its allocator capability and every ancestor. The reported allocation and materialization counters are page-rounded aggregate values for that allocator subtree. Fixed physical claims, PMM and kernel metadata, and physical-memory availability remain separate limits.
 
 Materialization retries whenever another thread changes backing topology before commit. The loop has no retry bound or fairness mechanism. Under continuous conflicting materialization it can starve while remaining memory-safe.
 

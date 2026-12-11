@@ -3,6 +3,7 @@
 
 #include <hal/hcf.h>
 #include <core/memory_backing.h>
+#include <core/memory_charge.h>
 #include <core/mm.h>
 #include <core/pmm.h>
 #include <core/sched.h>
@@ -25,6 +26,8 @@ struct memory_backing {
 	enum memory_backing_kind kind;
 	bool cpu_accessible;
 	bool external_claim;
+	struct memory_charge* charge;
+	size_t charged_bytes;
 };
 
 union backing_metadata_payload {
@@ -219,6 +222,22 @@ bool memory_backing_create_anonymous(size_t size, struct memory_backing** out_ba
 	return true;
 }
 
+bool memory_backing_set_charge(struct memory_backing* backing, struct memory_charge* charge, size_t charged_bytes) {
+	struct irq_state state;
+	bool accepted;
+
+	if (backing == NULL || charge == NULL || charged_bytes == 0u) return false;
+	state = spinlock_lock_irqsave(&backing->lock);
+	accepted = backing->kind == MEMORY_BACKING_ANONYMOUS && backing->extents.root == NULL && backing->charge == NULL;
+	if (accepted && !memory_charge_retain(charge)) accepted = false;
+	if (accepted) {
+		backing->charge = charge;
+		backing->charged_bytes = charged_bytes;
+	}
+	spinlock_unlock_irqrestore(&backing->lock, state);
+	return accepted;
+}
+
 bool memory_backing_create_physical(
 		const struct memory_backing_physical_request* request, struct memory_backing** out_backing) {
 	struct memory_backing* backing;
@@ -284,12 +303,14 @@ bool memory_backing_retain(struct memory_backing* backing) {
 	}
 }
 
-static void release_extent_tree(struct memory_backing_rb_node* node) {
+static void release_extent_tree(struct memory_backing* backing, struct memory_backing_rb_node* node) {
 	struct memory_backing_extent* extent;
 	if (node == NULL) return;
-	release_extent_tree(node->left);
-	release_extent_tree(node->right);
+	release_extent_tree(backing, node->left);
+	release_extent_tree(backing, node->right);
 	extent = (struct memory_backing_extent*)((uint8_t*)node - offsetof(struct memory_backing_extent, tree_node));
+	if (extent->source == MEMORY_BACKING_EXTENT_PMM && backing->charge != NULL)
+		memory_charge_release_materialized(backing->charge, extent->size);
 	if (extent->source == MEMORY_BACKING_EXTENT_PMM &&
 			!pmm_free((struct pmm_extent){.address = extent->physical_start, .size = extent->size}))
 		hcf();
@@ -303,7 +324,11 @@ void memory_backing_release(struct memory_backing* backing) {
 	if (old == 0u) hcf();
 	if (old != 1u) return;
 	if (backing->external_claim) external_claim_remove(backing);
-	release_extent_tree(backing->extents.root);
+	release_extent_tree(backing, backing->extents.root);
+	if (backing->charge != NULL) {
+		memory_charge_release_allocated(backing->charge, backing->charged_bytes);
+		memory_charge_release(backing->charge);
+	}
 	metadata_free(backing);
 }
 
@@ -377,9 +402,10 @@ static void insert_and_merge(struct memory_backing* backing, struct memory_backi
 	}
 }
 
-static void rollback_pending(struct memory_backing_extent* pending) {
+static void rollback_pending(struct memory_backing* backing, struct memory_backing_extent* pending) {
 	while (pending != NULL) {
 		struct memory_backing_extent* next = pending->pending_next;
+		if (backing->charge != NULL) memory_charge_release_materialized(backing->charge, pending->size);
 		if (!pmm_free((struct pmm_extent){.address = pending->physical_start, .size = pending->size})) hcf();
 		metadata_free(pending);
 		pending = next;
@@ -393,7 +419,8 @@ struct materialize_plan {
 	bool allow_smaller;
 };
 
-static bool allocate_plan(struct memory_backing_extent** pending, const struct materialize_plan* plan) {
+static bool allocate_plan(
+		struct memory_backing* backing, struct memory_backing_extent** pending, const struct materialize_plan* plan) {
 	size_t logical_start = plan->logical_start;
 	size_t size = plan->size;
 	while (size != 0u) {
@@ -415,6 +442,11 @@ static bool allocate_plan(struct memory_backing_extent** pending, const struct m
 		extent = metadata_alloc();
 		TRACE_BACKING_PHASE(KERNEL_TRACE_VM_BACKING_METADATA_ALLOC, KERNEL_TRACE_RECORD_END);
 		if (extent == NULL) {
+			if (!pmm_free(allocation)) hcf();
+			return false;
+		}
+		if (backing->charge != NULL && !memory_charge_reserve_materialized(backing->charge, allocation.size)) {
+			metadata_free(extent);
 			if (!pmm_free(allocation)) hcf();
 			return false;
 		}
@@ -588,11 +620,11 @@ bool memory_backing_materialize(
 				},
 			};
 			cursor = request->offset + request->size;
-			if (!allocate_plan(&pending, &plan)) {
+			if (!allocate_plan(backing, &pending, &plan)) {
 				state = spinlock_lock_irqsave(&backing->lock);
 				retry = generation != backing->topology_generation;
 				spinlock_unlock_irqrestore(&backing->lock, state);
-				rollback_pending(pending);
+				rollback_pending(backing, pending);
 				if (retry) continue;
 				return false;
 			}
@@ -607,16 +639,16 @@ bool memory_backing_materialize(
 			spinlock_unlock_irqrestore(&backing->lock, state);
 			if (retry) break;
 			if (!plan_valid) {
-				rollback_pending(pending);
+				rollback_pending(backing, pending);
 				return false;
 			}
 			if (plan.size == 0u) break;
-			if (!allocate_plan(&pending, &plan)) {
+			if (!allocate_plan(backing, &pending, &plan)) {
 				state = spinlock_lock_irqsave(&backing->lock);
 				retry = generation != backing->topology_generation;
 				spinlock_unlock_irqrestore(&backing->lock, state);
 				if (!retry) {
-					rollback_pending(pending);
+					rollback_pending(backing, pending);
 					return false;
 				}
 				break;
@@ -633,7 +665,7 @@ bool memory_backing_materialize(
 			}
 			spinlock_unlock_irqrestore(&backing->lock, state);
 		}
-		rollback_pending(pending);
+		rollback_pending(backing, pending);
 	}
 }
 

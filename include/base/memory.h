@@ -30,6 +30,7 @@ enum memory_allocator_op {
 	MEMORY_ALLOCATOR_OP_DERIVE,
 	MEMORY_ALLOCATOR_OP_ALLOC,
 	MEMORY_ALLOCATOR_OP_CLAIM_PHYSICAL,
+	MEMORY_ALLOCATOR_OP_STATS,
 };
 
 enum memory_allocator_claim_policy {
@@ -67,12 +68,27 @@ struct memory_allocator_info {
 	size_t physical_claim_granule;
 };
 
+/* Request a current quota and usage snapshot from a MemoryAllocator. */
+struct memory_allocator_stats_request {
+	struct memory_allocator_request_header header;
+};
+
+/* Current NORMAL-memory accounting snapshot for one allocator subtree, values are page-rounded. */
+struct memory_allocator_stats {
+	size_t quota_bytes;
+	size_t allocated_bytes;
+	size_t materialized_bytes;
+	size_t available_bytes;
+	size_t allocation_granule;
+};
+
 /* Request a policy-restricted child MemoryAllocator. */
 struct memory_allocator_derive_request {
 	struct memory_allocator_request_header header;
 	cap_rights_t allocator_rights;
 	cap_rights_t memory_rights;
 	uint64_t memory_type_mask;
+	size_t normal_memory_quota;
 	uint32_t flags;
 	uint32_t claim_range_count;
 	struct memory_allocator_physical_range claim_ranges[];

@@ -25,6 +25,7 @@ core_sources = files(
 	'syscall/syscall.c',
 	'memory/address_transfer.c',
 	'memory/pmm.c',
+	'memory/memory_charge.c',
 	'memory/memory_backing_tree.c',
 	'memory/memory_backing.c',
 	'memory/memory.c',
