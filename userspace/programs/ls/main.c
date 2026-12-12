@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -283,7 +284,7 @@ static void output_append_name(
 static void output_append_long(struct list_output* output, const struct list_context* context,
 		const struct list_item* item, size_t size_width) {
 	char size[24];
-	int size_length = snprintf(size, sizeof(size), "%llu", (unsigned long long)item->info.size);
+	int size_length = snprintf(size, sizeof(size), "%" PRIu64, item->info.size);
 	char mode[] = {
 		item->info.type == FILESYSTEM_NODE_DIRECTORY ? 'd' : '-',
 		'r',

@@ -29,7 +29,10 @@ struct free_options {
 	bool line;
 };
 
-enum { FREE_VALUE_CAPACITY = 32u };
+enum {
+	FREE_VALUE_CAPACITY = 32u,
+	FREE_COLUMN_WIDTH = 15u,
+};
 
 static void print_usage(void) {
 	(void)printf("Usage: free [OPTION]...\n"
@@ -187,11 +190,27 @@ static int print_stats(const struct memory_allocator_stats* stats, const struct 
 		return 1;
 	if (options->line)
 		return printf("total=%s used=%s materialized=%s free=%s\n", total, used, materialized, free) < 0 ? 1 : 0;
-	return printf("       total used materialized free\n"
-				  "memory %s %s %s %s\n",
+	return printf("%-*s %*s %*s %*s %*s\n"
+				  "%-*s %*s %*s %*s %*s\n",
+				   FREE_COLUMN_WIDTH,
+				   "",
+				   FREE_COLUMN_WIDTH,
+				   "total",
+				   FREE_COLUMN_WIDTH,
+				   "used",
+				   FREE_COLUMN_WIDTH,
+				   "materialized",
+				   FREE_COLUMN_WIDTH,
+				   "free",
+				   FREE_COLUMN_WIDTH,
+				   "memory",
+				   FREE_COLUMN_WIDTH,
 				   total,
+				   FREE_COLUMN_WIDTH,
 				   used,
+				   FREE_COLUMN_WIDTH,
 				   materialized,
+				   FREE_COLUMN_WIDTH,
 				   free) < 0
 				   ? 1
 				   : 0;

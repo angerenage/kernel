@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -186,7 +187,7 @@ static bool output_numbered(struct cat_output* output, const uint8_t* input, siz
 
 		if (output->at_line_start && (!output->number_nonblank || ch != '\n')) {
 			char prefix[32];
-			int length = snprintf(prefix, sizeof(prefix), "%6llu\t", (unsigned long long)output->next_line);
+			int length = snprintf(prefix, sizeof(prefix), "%6" PRIu64 "\t", output->next_line);
 
 			if (length < 0 || (size_t)length >= sizeof(prefix) || !output_append(output, prefix, (size_t)length))
 				return false;

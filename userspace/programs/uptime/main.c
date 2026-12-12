@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -34,11 +35,11 @@ static int print_normal(uint64_t seconds) {
 	uint64_t days = seconds / SECONDS_PER_DAY;
 
 	seconds %= SECONDS_PER_DAY;
-	return printf("up %llud %02llu:%02llu:%02llu\n",
-				   (unsigned long long)days,
-				   (unsigned long long)(seconds / SECONDS_PER_HOUR),
-				   (unsigned long long)((seconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE),
-				   (unsigned long long)(seconds % SECONDS_PER_MINUTE)) < 0
+	return printf("up %" PRIu64 "d %02" PRIu64 ":%02" PRIu64 ":%02" PRIu64 "\n",
+				   days,
+				   seconds / SECONDS_PER_HOUR,
+				   (seconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE,
+				   seconds % SECONDS_PER_MINUTE) < 0
 				   ? 1
 				   : 0;
 }
@@ -55,29 +56,25 @@ static int print_pretty(uint64_t seconds) {
 	minutes = (seconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE;
 	remaining_seconds = seconds % SECONDS_PER_MINUTE;
 	if (days != 0u) {
-		written = printf("up %llu day%s", (unsigned long long)days, days == 1u ? "" : "s");
+		written = printf("up %" PRIu64 " day%s", days, days == 1u ? "" : "s");
 		if (written < 0) return 1;
 		if (hours != 0u) {
-			written = printf(", %llu hour%s", (unsigned long long)hours, hours == 1u ? "" : "s");
+			written = printf(", %" PRIu64 " hour%s", hours, hours == 1u ? "" : "s");
 			if (written < 0) return 1;
 		}
 	}
 	else if (hours != 0u) {
-		written = printf("up %llu hour%s", (unsigned long long)hours, hours == 1u ? "" : "s");
+		written = printf("up %" PRIu64 " hour%s", hours, hours == 1u ? "" : "s");
 		if (written < 0) return 1;
 	}
 	else {
 		written = printf("up");
 		if (written < 0) return 1;
 	}
-	written = printf("%s %llu minute%s",
-			days != 0u || hours != 0u ? "," : "",
-			(unsigned long long)minutes,
-			minutes == 1u ? "" : "s");
+	written =
+			printf("%s %" PRIu64 " minute%s", days != 0u || hours != 0u ? "," : "", minutes, minutes == 1u ? "" : "s");
 	if (written < 0) return 1;
-	return printf(", %llu second%s\n", (unsigned long long)remaining_seconds, remaining_seconds == 1u ? "" : "s") < 0
-				   ? 1
-				   : 0;
+	return printf(", %" PRIu64 " second%s\n", remaining_seconds, remaining_seconds == 1u ? "" : "s") < 0 ? 1 : 0;
 }
 
 static void civil_from_days(int64_t days, int64_t* out_year, uint64_t* out_month, uint64_t* out_day) {
@@ -113,13 +110,13 @@ static int print_since(int64_t unix_seconds, const char* timezone) {
 		day_seconds += SECONDS_PER_DAY;
 	}
 	civil_from_days(days, &year, &month, &day);
-	return printf("%04lld-%02llu-%02llu %02llu:%02llu:%02llu %s\n",
-				   (long long)year,
-				   (unsigned long long)month,
-				   (unsigned long long)day,
-				   (unsigned long long)(day_seconds / (int64_t)SECONDS_PER_HOUR),
-				   (unsigned long long)((day_seconds % (int64_t)SECONDS_PER_HOUR) / (int64_t)SECONDS_PER_MINUTE),
-				   (unsigned long long)(day_seconds % (int64_t)SECONDS_PER_MINUTE),
+	return printf("%04" PRId64 "-%02" PRIu64 "-%02" PRIu64 " %02" PRIu64 ":%02" PRIu64 ":%02" PRIu64 " %s\n",
+				   year,
+				   month,
+				   day,
+				   (uint64_t)(day_seconds / (int64_t)SECONDS_PER_HOUR),
+				   (uint64_t)((day_seconds % (int64_t)SECONDS_PER_HOUR) / (int64_t)SECONDS_PER_MINUTE),
+				   (uint64_t)(day_seconds % (int64_t)SECONDS_PER_MINUTE),
 				   timezone) < 0
 				   ? 1
 				   : 0;
@@ -170,9 +167,9 @@ int main(int argc, char** argv, size_t capc, const cap_id_t* capv) {
 	seconds = nanoseconds / NANOSECONDS_PER_SECOND;
 	if (output == UPTIME_OUTPUT_PRETTY) return print_pretty(seconds);
 	if (output == UPTIME_OUTPUT_RAW)
-		return printf("%llu.%06llu\n",
-					   (unsigned long long)seconds,
-					   (unsigned long long)((nanoseconds % NANOSECONDS_PER_SECOND) / NANOSECONDS_PER_MICROSECOND)) < 0
+		return printf("%" PRIu64 ".%06" PRIu64 "\n",
+					   seconds,
+					   (nanoseconds % NANOSECONDS_PER_SECOND) / NANOSECONDS_PER_MICROSECOND) < 0
 					   ? 1
 					   : 0;
 	return print_normal(seconds);
