@@ -10,15 +10,15 @@
 
 The provider's local root has call, delegate, and peer-delegate rights. The registry advertises only `LOADER_V1_SERVICE_CAP_RIGHTS`, currently `CAP_CALL`, to clients.
 
-The protocol defines exact rights for file, load, process, and thread grants. The server retains its self process capability and uses process grant validation to enforce those rights where callers supply capability IDs. The server publishes each load object with call and delegate rights. A client can transfer a prepared load to another process. The server records no creator PID and authorizes whichever process holds a valid load grant.
+The protocol defines exact rights for file, domain, load, process, and thread grants. The server retains its self process capability and uses process grant validation to enforce those rights where callers supply capability IDs. The server publishes each load object with call and delegate rights. A client can transfer a prepared load to another process. The server records no creator PID for a prepared load and authorizes whichever process holds a valid load grant.
 
 ## LOAD
 
-`LOADER_V1_OP_LOAD` is sent to the service object. The request contains a file capability already targeted at the loader process and a process name that immediately follows the fixed structure.
+`LOADER_V1_OP_LOAD` is sent to the service object. The request contains file and process-domain capabilities directly delegated by the caller to the loader process, and a process name that immediately follows the fixed structure.
 
-`handle_load()` validates exact payload size, a nonempty name without protocol padding, a zero reserved field, response capacity, and a live file capability targeted at the loader with exactly `LOADER_V1_FILE_CAP_RIGHTS`. It then:
+`handle_load()` validates framing, the exact grant rights (`CAP_CALL | CAP_READ` for the file and `CAP_CALL | CAP_EXEC` for the domain), and the authenticated caller as the live direct delegator of both grants. The server also matches the supplied domain grant against the genuine kernel provider identified by its own self domain grant. The domain provider verifies authority when creating the process. There is no implicit fallback to the loader's domain. It then:
 
-1. Calls `loader_prepare_program()`.
+1. Calls `loader_prepare_program()` with the supplied domain.
 2. Uses the allocated `struct loader_loaded_program` address as the provider object ID.
 3. Publishes a load capability to the authenticated caller.
 4. Links the prepared state into `loaded_programs`.
@@ -53,13 +53,17 @@ Dropping the final load grant without calling cancel generates a zero-grant life
 
 `userspace/programs/loader/lib/program.c` implements `program_load()`, `program_run()`, and `program_cancel()`.
 
-`program_load()`:
+`program_load()` obtains the calling process's restricted domain grant through `self`, calls `program_load_in_domain()`, and drops the grants returned by `self`. The explicit helper leaves its source grants owned by the caller.
+
+`program_load_in_domain()`:
 
 1. Resolves and caches the selected loader advertisement.
-2. Delegates the executable file to the loader owner with exact file rights.
+2. Directly delegates the executable file and selected domain to the loader owner with exact rights.
 3. Calls `LOAD`.
-4. Revokes the temporary file grant on every return path.
+4. Revokes both temporary grants on every return path, including partial delegation failure.
 5. Attempts `CANCEL` if cleanup failed after a successful load.
+
+Domain membership is fixed during LOAD; the temporary grant is not required for RUN or subsequent process execution. Terminating the domain still terminates prepared and running processes in its subtree.
 
 `program_run()` delegates each noninvalid capability argument directly to the prepared process ID and sends the resulting ID with its exact delegated rights before calling `RUN`. If delegation or the call fails, it revokes every grant created during that attempt. Invalid slots carry zero rights. A malformed successful response also revokes those startup grants. Any complete returned thread grant is dropped, and a complete returned process grant is killed, waited, and dropped before failure is reported.
 

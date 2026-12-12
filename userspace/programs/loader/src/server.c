@@ -35,7 +35,8 @@ TRACE_LABEL(trace_handle_cancel, "loader/server/cancel");
 static channel_id_t loader_endpoint = CHANNEL_ID_INVALID;
 static cap_id_t loader_activity = CAP_ID_INVALID;
 static cap_id_t loader_self_cap = CAP_ID_INVALID;
-static cap_id_t loader_domain_cap = CAP_ID_INVALID;
+/* Used only to identify the genuine kernel domain provider, never as LOAD authority. */
+static cap_id_t loader_domain_provider_cap = CAP_ID_INVALID;
 static struct loader_loaded_program* loaded_programs;
 static uint8_t request_buffer[CAP_MAX_REQUEST_SIZE];
 
@@ -85,15 +86,26 @@ static bool handle_load(const struct cap_request* call, const void* data) {
 	if (!copy_request(call, data, &request, sizeof(request)))
 		return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
 	if (request.reserved != 0u || request.name_size == 0u || request.file_cap == CAP_ID_INVALID ||
-			request.name_size > CAP_MAX_REQUEST_SIZE - sizeof(request) ||
+			request.domain_cap == CAP_ID_INVALID || request.name_size > CAP_MAX_REQUEST_SIZE - sizeof(request) ||
 			(expected_size = sizeof(request) + (uint64_t)request.name_size) != call->request_size ||
 			call->response_capacity < sizeof(response))
 		return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_BAD_ARGUMENT);
-	status = loader_validate_capability_grant(loader_self_cap, request.file_cap, LOADER_V1_FILE_CAP_RIGHTS);
+	bool valid = false;
+	status = process_validate_delegated_capability(
+			loader_self_cap, request.file_cap, LOADER_V1_FILE_CAP_RIGHTS, call->caller, CAP_ID_INVALID, &valid);
 	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);
+	if (!valid) return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_DENIED);
+	status = process_validate_delegated_capability(loader_self_cap,
+			request.domain_cap,
+			LOADER_V1_DOMAIN_CAP_RIGHTS,
+			call->caller,
+			loader_domain_provider_cap,
+			&valid);
+	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);
+	if (!valid) return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_DENIED);
 
 	status = loader_prepare_program(
-			loader_domain_cap, request.file_cap, (const char*)data + sizeof(request), request.name_size, &program);
+			request.domain_cap, request.file_cap, (const char*)data + sizeof(request), request.name_size, &program);
 	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);
 
 	object_id = loaded_object_id(program);
@@ -258,7 +270,9 @@ static bool advertise_loader(void) {
 	syscall_status_t status;
 
 	status = process_self_info(&self);
-	if (status != SYSCALL_STATUS_OK || self.pid == PROCESS_PID_INVALID) goto cleanup;
+	if (status != SYSCALL_STATUS_OK || self.pid == PROCESS_PID_INVALID || self.domain_cap == CAP_ID_INVALID ||
+			self.self_cap == CAP_ID_INVALID)
+		goto cleanup;
 	status = channel_create(&loader_endpoint, &loader_activity);
 	if (status != SYSCALL_STATUS_OK) goto cleanup;
 	status = cap_publish(loader_endpoint,
@@ -272,7 +286,7 @@ static bool advertise_loader(void) {
 	if (result.status == REGISTRY_STATUS_OK && result.transport_status == SYSCALL_STATUS_OK) {
 		loader_self_cap = self.self_cap;
 		self.self_cap = CAP_ID_INVALID;
-		loader_domain_cap = self.domain_cap;
+		loader_domain_provider_cap = self.domain_cap;
 		self.domain_cap = CAP_ID_INVALID;
 	}
 	else {

@@ -203,7 +203,11 @@ bool cap_remove_rights(struct capability* capability, cap_rights_t rights);
 /* Remove a capability and its delegation subtree. Retained records remain alive until their final cap_release(). */
 bool cap_destroy(struct capability* capability);
 
-/* Fully revoke a direct child while delegator still owns its live CAP_DELEGATE parent. */
+/* Validate an exact target and rights, optionally requiring a live direct delegation from delegator. */
+bool cap_validate_target(struct capability* capability, process_id_t target, cap_rights_t rights,
+		process_id_t delegator, cap_id_t provider_cap);
+
+/* Fully revoke a delegated direct child while delegator still owns its live CAP_DELEGATE parent. */
 bool cap_revoke_direct_child(process_id_t delegator, struct capability* capability);
 
 /* Destroy a capability whose ID is already known, without dereferencing the supplied pointer. */

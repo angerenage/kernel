@@ -22,6 +22,7 @@
 /* Rights are part of the protocol contract and must be granted exactly. */
 #define LOADER_V1_SERVICE_CAP_RIGHTS ((cap_rights_t)(CAP_CALL))
 #define LOADER_V1_FILE_CAP_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_READ))
+#define LOADER_V1_DOMAIN_CAP_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_EXEC))
 #define LOADER_V1_LOAD_CAP_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_DELEGATE))
 #define LOADER_V1_PROCESS_CAP_RIGHTS                                                                                   \
 	((cap_rights_t)(CAP_CALL | CAP_READ | CAP_WAIT | CAP_MANAGE | CAP_DESTROY | CAP_EXEC | CAP_DELEGATE))
@@ -39,13 +40,14 @@ struct loader_v1_request_header {
 };
 
 /*
- * Prepare a program from a file capability owned by the loader process.
+ * Prepare a program from a file in the process domain selected by the caller.
  *
- * The caller is responsible for delegating file_cap to the loader before the
- * call. The delegated capability must grant exactly LOADER_V1_FILE_CAP_RIGHTS.
- * The loader may use the delegated file only while servicing LOAD and must not
- * retain it after replying. The caller must revoke the temporary delegated
- * capability after LOAD returns, whether the operation succeeds or fails.
+ * The caller must directly delegate file_cap and domain_cap to the loader with
+ * exactly LOADER_V1_FILE_CAP_RIGHTS and LOADER_V1_DOMAIN_CAP_RIGHTS, respectively.
+ * Both grants are temporary and may be used only while servicing LOAD. The
+ * caller revokes both after LOAD returns, whether it succeeds or fails.
+ * The process domain is fixed at creation; revoking the temporary grant does
+ * not terminate the process or change its domain.
  *
  * The process name immediately follows this structure and contains exactly
  * name_size bytes. It is not NUL-terminated by the protocol.
@@ -53,6 +55,7 @@ struct loader_v1_request_header {
 struct loader_v1_load_request {
 	struct loader_v1_request_header header;
 	cap_id_t file_cap;
+	cap_id_t domain_cap;
 	uint32_t name_size;
 	uint32_t reserved;
 };

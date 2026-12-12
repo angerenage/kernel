@@ -136,6 +136,10 @@ struct process_validate_capability_request {
 	struct process_request_header header;
 	cap_id_t capability;
 	cap_rights_t rights;
+	/* Optional direct delegator; PROCESS_PID_INVALID checks only target and rights. */
+	process_id_t delegator;
+	/* Optional reference grant on the expected provider, owned by the target. */
+	cap_id_t provider_cap;
 };
 
 struct process_validate_capability_response {

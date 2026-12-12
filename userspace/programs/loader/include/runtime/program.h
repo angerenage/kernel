@@ -31,9 +31,13 @@ struct program_capability_argument {
 	cap_rights_t rights;
 };
 
-/* Resolve a loader service if necessary and prepare a program from file_cap. */
+/* Prepare a program in the calling process's own domain. */
 syscall_status_t program_load(const char* service, cap_id_t file_cap, const char* name, size_t name_size,
 		struct program_load_result* out_result);
+
+/* Prepare a program in an explicitly selected domain. The caller retains domain_cap and file_cap. */
+syscall_status_t program_load_in_domain(const char* service, cap_id_t domain_cap, cap_id_t file_cap, const char* name,
+		size_t name_size, struct program_load_result* out_result);
 
 /* Delegate ordered capability arguments, start a loading object and receive process control. */
 syscall_status_t program_run(const struct program_load_result* load, size_t argc, const char* const argv[], size_t capc,

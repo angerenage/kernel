@@ -36,6 +36,17 @@ static size_t registry_workers_started;
 static size_t loader_calls_active;
 static size_t loader_calls_max_active;
 static bool registry_concurrency_test;
+static bool load_test;
+static syscall_status_t load_status;
+static syscall_status_t self_status;
+static size_t self_calls;
+static size_t load_calls;
+static size_t failed_delegate;
+static cap_id_t delegate_sources[8];
+static cap_rights_t delegate_rights[8];
+static process_id_t delegate_targets[8];
+static cap_id_t request_file;
+static cap_id_t request_domain;
 static syscall_status_t capability_validation_status;
 static bool capability_validation_result;
 static size_t capability_validation_calls;
@@ -55,17 +66,33 @@ syscall_status_t cap_unpublish_if_unused(channel_id_t endpoint, uint64_t object_
 }
 
 syscall_status_t cap_drop(cap_id_t cap) {
-	if (drop_calls < sizeof(dropped_caps) / sizeof(dropped_caps[0])) dropped_caps[drop_calls] = cap;
-	drop_calls++;
-	dropped_cap = cap;
+	size_t index = __atomic_fetch_add(&drop_calls, 1u, __ATOMIC_RELAXED);
+	if (index < sizeof(dropped_caps) / sizeof(dropped_caps[0])) dropped_caps[index] = cap;
+	__atomic_store_n(&dropped_cap, cap, __ATOMIC_RELAXED);
 	return SYSCALL_STATUS_OK;
 }
 
 syscall_status_t cap_delegate(cap_id_t source, process_id_t target, cap_rights_t rights, cap_id_t* out) {
-	(void)source;
-	(void)target;
-	(void)rights;
-	*out = 100u + delegate_calls++;
+	size_t index = delegate_calls++;
+	if (index < sizeof(delegate_sources) / sizeof(delegate_sources[0])) {
+		delegate_sources[index] = source;
+		delegate_targets[index] = target;
+		delegate_rights[index] = rights;
+	}
+	if (index == failed_delegate) {
+		*out = CAP_ID_INVALID;
+		return SYSCALL_STATUS_DENIED;
+	}
+	*out = 100u + index;
+	return SYSCALL_STATUS_OK;
+}
+
+syscall_status_t process_self_info(struct self_info* out_info) {
+	(void)__atomic_add_fetch(&self_calls, 1u, __ATOMIC_RELAXED);
+	if (self_status != SYSCALL_STATUS_OK) return self_status;
+	*out_info = (struct self_info){
+		.pid = 20u, .self_cap = 21u, .address_space_cap = 22u, .main_thread_cap = 23u, .domain_cap = 24u
+	};
 	return SYSCALL_STATUS_OK;
 }
 
@@ -88,8 +115,22 @@ syscall_status_t process_validate_capability(
 syscall_status_t cap_call(cap_id_t cap, const void* request, size_t request_size, void* response,
 		size_t response_capacity, size_t* result_value) {
 	(void)cap;
-	(void)request;
-	(void)request_size;
+	if (load_test) {
+		struct loader_v1_load_request load;
+		const struct loader_v1_load_response response_value = {.load_cap = 60u, .process_id = 61u};
+		cr_assert_geq(request_size, sizeof(load));
+		memcpy(&load, request, sizeof(load));
+		cr_assert_eq(load.header.op, LOADER_V1_OP_LOAD);
+		cr_assert_eq(request_size, sizeof(load) + load.name_size);
+		request_file = load.file_cap;
+		request_domain = load.domain_cap;
+		load_calls++;
+		if (load_status != SYSCALL_STATUS_OK) return load_status;
+		cr_assert_geq(response_capacity, sizeof(response_value));
+		memcpy(response, &response_value, sizeof(response_value));
+		if (result_value != NULL) *result_value = sizeof(response_value);
+		return SYSCALL_STATUS_OK;
+	}
 	if (registry_concurrency_test) {
 		const struct loader_v1_load_response load_response = {
 			.load_cap = 60u,
@@ -118,7 +159,7 @@ syscall_status_t cap_call(cap_id_t cap, const void* request, size_t request_size
 struct registry_call_result registry_acquire(
 		const struct registry_protocol_query* query, const char* service, struct registry_service_handle* out_handle) {
 	(void)query;
-	if (registry_concurrency_test) {
+	if (registry_concurrency_test || load_test) {
 		*out_handle = (struct registry_service_handle){
 			.owner = 50u,
 			.capability = 51u,
@@ -193,6 +234,15 @@ static void reset_unpublish_mocks(void) {
 	loader_calls_active = 0u;
 	loader_calls_max_active = 0u;
 	registry_concurrency_test = false;
+	load_test = false;
+	load_status = SYSCALL_STATUS_OK;
+	self_status = SYSCALL_STATUS_OK;
+	self_calls = load_calls = 0u;
+	failed_delegate = SIZE_MAX;
+	request_file = request_domain = CAP_ID_INVALID;
+	memset(delegate_sources, 0, sizeof(delegate_sources));
+	memset(delegate_targets, 0, sizeof(delegate_targets));
+	memset(delegate_rights, 0, sizeof(delegate_rights));
 	capability_validation_status = SYSCALL_STATUS_OK;
 	capability_validation_result = true;
 	capability_validation_calls = 0u;
@@ -331,6 +381,80 @@ Test(loader_lifecycle, concurrent_loads_serialize_cache_resolution_and_use) {
 	cr_assert_eq(pthread_join(second, NULL), 0);
 	cr_assert_eq(loader_calls_max_active, 1u);
 	registry_concurrency_test = false;
+}
+
+Test(loader_lifecycle, load_uses_callers_domain_and_releases_temporary_grants) {
+	struct program_load_result result;
+	reset_unpublish_mocks();
+	load_test = true;
+	cr_assert_eq(program_load("domain", 1u, "test", 4u, &result), SYSCALL_STATUS_OK);
+	cr_assert_eq(self_calls, 1u);
+	cr_assert_eq(load_calls, 1u);
+	cr_assert_eq(delegate_calls, 2u);
+	cr_assert_eq(delegate_sources[0], 1u);
+	cr_assert_eq(delegate_sources[1], 24u);
+	cr_assert_eq(delegate_targets[1], 50u);
+	cr_assert_eq(delegate_rights[1], LOADER_V1_DOMAIN_CAP_RIGHTS);
+	cr_assert_eq(request_file, 100u);
+	cr_assert_eq(request_domain, 101u);
+	cr_assert_eq(revoke_calls, 2u);
+	cr_assert_eq(revoked_caps[0], 100u);
+	cr_assert_eq(revoked_caps[1], 101u);
+	cr_assert_eq(drop_calls, 4u);
+	cr_assert_eq(dropped_caps[0], 24u);
+	cr_assert_eq(dropped_caps[1], 23u);
+	cr_assert_eq(dropped_caps[2], 22u);
+	cr_assert_eq(dropped_caps[3], 21u);
+	cr_assert_eq(result.process_id, 61u);
+}
+
+Test(loader_lifecycle, explicit_domain_load_does_not_consume_source_grants) {
+	struct program_load_result result;
+	reset_unpublish_mocks();
+	load_test = true;
+	cr_assert_eq(program_load_in_domain("domain", 70u, 1u, "test", 4u, &result), SYSCALL_STATUS_OK);
+	cr_assert_eq(self_calls, 0u);
+	cr_assert_eq(delegate_sources[1], 70u);
+	cr_assert_eq(request_domain, 101u);
+	cr_assert_eq(revoke_calls, 2u);
+	cr_assert_eq(drop_calls, 0u);
+}
+
+Test(loader_lifecycle, failed_domain_delegation_retracts_file_grant) {
+	struct program_load_result result;
+	reset_unpublish_mocks();
+	load_test = true;
+	failed_delegate = 1u;
+	cr_assert_eq(program_load("domain", 1u, "test", 4u, &result), SYSCALL_STATUS_DENIED);
+	cr_assert_eq(load_calls, 0u);
+	cr_assert_eq(revoke_calls, 1u);
+	cr_assert_eq(revoked_caps[0], 100u);
+	cr_assert_eq(drop_calls, 4u);
+	cr_assert_eq(result.load_cap, CAP_ID_INVALID);
+}
+
+Test(loader_lifecycle, failed_load_retracts_file_and_domain_grants) {
+	struct program_load_result result;
+	reset_unpublish_mocks();
+	load_test = true;
+	load_status = SYSCALL_STATUS_UNAVAILABLE;
+	cr_assert_eq(program_load_in_domain("domain", 70u, 1u, "test", 4u, &result), SYSCALL_STATUS_UNAVAILABLE);
+	cr_assert_eq(load_calls, 1u);
+	cr_assert_eq(revoke_calls, 2u);
+	cr_assert_eq(revoked_caps[0], 100u);
+	cr_assert_eq(revoked_caps[1], 101u);
+	cr_assert_eq(result.load_cap, CAP_ID_INVALID);
+}
+
+Test(loader_lifecycle, failed_self_query_does_not_delegate_or_load) {
+	struct program_load_result result;
+	reset_unpublish_mocks();
+	load_test = true;
+	self_status = SYSCALL_STATUS_FAILED;
+	cr_assert_eq(program_load("domain", 1u, "test", 4u, &result), SYSCALL_STATUS_FAILED);
+	cr_assert_eq(delegate_calls, 0u);
+	cr_assert_eq(load_calls, 0u);
+	cr_assert_eq(result.load_cap, CAP_ID_INVALID);
 }
 
 Test(loader_lifecycle, startup_capabilities_require_exact_child_grants) {

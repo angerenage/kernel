@@ -54,11 +54,14 @@ syscall_status_t process_get_info(cap_id_t cap, struct process_info_response* ou
 	return SYSCALL_STATUS_OK;
 }
 
-syscall_status_t process_validate_capability(cap_id_t cap, cap_id_t capability, cap_rights_t rights, bool* out_valid) {
+static syscall_status_t process_validate_capability_internal(cap_id_t cap, cap_id_t capability, cap_rights_t rights,
+		process_id_t delegator, cap_id_t provider_cap, bool* out_valid) {
 	const struct process_validate_capability_request request = {
 		.header = {.op = PROCESS_OP_VALIDATE_CAPABILITY},
 		.capability = capability,
 		.rights = rights,
+		.delegator = delegator,
+		.provider_cap = provider_cap,
 	};
 	struct process_validate_capability_response response;
 	syscall_result_t result;
@@ -72,6 +75,17 @@ syscall_status_t process_validate_capability(cap_id_t cap, cap_id_t capability, 
 		return SYSCALL_STATUS_FAILED;
 	*out_valid = response.valid != 0u;
 	return SYSCALL_STATUS_OK;
+}
+
+syscall_status_t process_validate_capability(cap_id_t cap, cap_id_t capability, cap_rights_t rights, bool* out_valid) {
+	return process_validate_capability_internal(
+			cap, capability, rights, PROCESS_PID_INVALID, CAP_ID_INVALID, out_valid);
+}
+
+syscall_status_t process_validate_delegated_capability(cap_id_t cap, cap_id_t capability, cap_rights_t rights,
+		process_id_t delegator, cap_id_t provider_cap, bool* out_valid) {
+	if (delegator == PROCESS_PID_INVALID) return SYSCALL_STATUS_BAD_ARGUMENT;
+	return process_validate_capability_internal(cap, capability, rights, delegator, provider_cap, out_valid);
 }
 
 syscall_status_t process_set_guardian(cap_id_t cap) {

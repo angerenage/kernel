@@ -918,8 +918,39 @@ bool cap_destroy(struct capability* capability) {
 	return removed;
 }
 
+static bool capability_is_direct_delegation_locked(struct capability* capability, process_id_t delegator) {
+	struct capability* parent = capability->parent;
+	return !capability->lifetime_only && parent != NULL && capability_is_published_locked(parent) &&
+	       parent->target == delegator && (cap_rights(parent) & CAP_DELEGATE) != 0u;
+}
+
+static bool capability_provider_matches_locked(
+		struct capability* capability, process_id_t target, cap_id_t reference_id) {
+	struct capability* reference = id_table_lookup(&capability_table, (id_table_id_t)reference_id);
+	if (reference == NULL || !capability_is_published_locked(reference) || reference->target != target) return false;
+	struct cap_object* object = capability_object_locked(capability->cap_object_id, NULL);
+	struct cap_object* expected = capability_object_locked(reference->cap_object_id, NULL);
+	if (object == NULL || expected == NULL) return false;
+	if (expected->endpoint != NULL) return object->endpoint == expected->endpoint;
+	return object->endpoint == NULL && expected->handler != NULL && object->handler == expected->handler;
+}
+
+bool cap_validate_target(struct capability* capability, process_id_t target, cap_rights_t rights,
+		process_id_t delegator, cap_id_t provider_cap) {
+	struct irq_state state;
+	bool valid;
+
+	if (capability == NULL || target == PROCESS_PID_INVALID) return false;
+	state = spinlock_lock_irqsave(&capability_topology_lock);
+	valid = capability_is_published_locked(capability) && capability->target == target &&
+	        cap_rights(capability) == rights &&
+	        (delegator == PROCESS_PID_INVALID || capability_is_direct_delegation_locked(capability, delegator)) &&
+	        (provider_cap == CAP_ID_INVALID || capability_provider_matches_locked(capability, target, provider_cap));
+	spinlock_unlock_irqrestore(&capability_topology_lock, state);
+	return valid;
+}
+
 bool cap_revoke_direct_child(process_id_t delegator, struct capability* capability) {
-	struct capability* parent;
 	struct irq_state topology_state;
 	struct cap_event_batch events = {0};
 	bool removed = false;
@@ -927,10 +958,7 @@ bool cap_revoke_direct_child(process_id_t delegator, struct capability* capabili
 	if (delegator == PROCESS_PID_INVALID || capability == NULL) return false;
 
 	topology_state = spinlock_lock_irqsave(&capability_topology_lock);
-	if (!capability_is_published_locked(capability)) goto out;
-	parent = capability->parent;
-	if (parent == NULL || !capability_is_published_locked(parent) || parent->target != delegator ||
-			(cap_rights(parent) & CAP_DELEGATE) == 0u)
+	if (!capability_is_published_locked(capability) || !capability_is_direct_delegation_locked(capability, delegator))
 		goto out;
 	removed = capability_remove_subtree_locked(capability, NULL, &events);
 

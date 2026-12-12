@@ -81,7 +81,9 @@ static syscall_status_t device_manager_load(
 		},
 	};
 	struct loader_v1_load_response response = {.load_cap = CAP_ID_INVALID, .process_id = PROCESS_PID_INVALID};
+	struct self_info self = {0};
 	cap_id_t delegated_file = CAP_ID_INVALID;
+	cap_id_t delegated_domain = CAP_ID_INVALID;
 	size_t response_size = 0u;
 	syscall_status_t cleanup_status;
 	syscall_status_t status;
@@ -93,18 +95,37 @@ static syscall_status_t device_manager_load(
 		.load_cap = CAP_ID_INVALID,
 		.process_id = PROCESS_PID_INVALID,
 	};
-	status = cap_delegate(file_cap, loader->owner, LOADER_V1_FILE_CAP_RIGHTS, &delegated_file);
-	if (status != SYSCALL_STATUS_OK) return status;
-	payload.request.file_cap = delegated_file;
-	memcpy(payload.name, DEVICE_MANAGER_PROCESS_NAME, sizeof(payload.name));
-	status = cap_call(loader->capability,
-			&payload,
-			sizeof(payload.request) + sizeof(payload.name),
-			&response,
-			sizeof(response),
-			&response_size);
-	cleanup_status = cap_revoke(delegated_file, 0u);
-	if (status == SYSCALL_STATUS_OK && cleanup_status != SYSCALL_STATUS_OK) status = cleanup_status;
+	status = process_self_info(&self);
+	if (status == SYSCALL_STATUS_OK && self.domain_cap == CAP_ID_INVALID) status = SYSCALL_STATUS_FAILED;
+	if (status == SYSCALL_STATUS_OK)
+		status = cap_delegate(file_cap, loader->owner, LOADER_V1_FILE_CAP_RIGHTS, &delegated_file);
+	if (status == SYSCALL_STATUS_OK)
+		status = cap_delegate(self.domain_cap, loader->owner, LOADER_V1_DOMAIN_CAP_RIGHTS, &delegated_domain);
+	if (status == SYSCALL_STATUS_OK) {
+		payload.request.file_cap = delegated_file;
+		payload.request.domain_cap = delegated_domain;
+		memcpy(payload.name, DEVICE_MANAGER_PROCESS_NAME, sizeof(payload.name));
+		status = cap_call(loader->capability,
+				&payload,
+				sizeof(payload.request) + sizeof(payload.name),
+				&response,
+				sizeof(response),
+				&response_size);
+	}
+	if (delegated_file != CAP_ID_INVALID) {
+		cleanup_status = cap_revoke(delegated_file, 0u);
+		if (status == SYSCALL_STATUS_OK && cleanup_status != SYSCALL_STATUS_OK) status = cleanup_status;
+	}
+	if (delegated_domain != CAP_ID_INVALID) {
+		cleanup_status = cap_revoke(delegated_domain, 0u);
+		if (status == SYSCALL_STATUS_OK && cleanup_status != SYSCALL_STATUS_OK) status = cleanup_status;
+	}
+	const cap_id_t caps[] = {self.domain_cap, self.main_thread_cap, self.address_space_cap, self.self_cap};
+	for (size_t i = 0u; i < sizeof(caps) / sizeof(caps[0]); i++) {
+		if (caps[i] == CAP_ID_INVALID) continue;
+		cleanup_status = cap_drop(caps[i]);
+		if (status == SYSCALL_STATUS_OK && cleanup_status != SYSCALL_STATUS_OK) status = cleanup_status;
+	}
 	if (status != SYSCALL_STATUS_OK || response_size != sizeof(response) || response.load_cap == CAP_ID_INVALID ||
 			response.process_id == PROCESS_PID_INVALID) {
 		if (response.load_cap != CAP_ID_INVALID) (void)program_cancel(response.load_cap);

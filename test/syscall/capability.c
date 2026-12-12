@@ -372,6 +372,57 @@ Test(syscall, capability_direct_delegator_can_revoke_child_without_revoke_right)
 	syscall_test_reset_state();
 }
 
+Test(syscall, kernel_direct_delegator_can_revoke_only_a_delegated_child) {
+	struct process* caller;
+	struct process* client;
+	struct uthread* caller_thread;
+	cap_object_id_t object_id, derived_object_id;
+	cap_id_t source_id, child_id = CAP_ID_INVALID, derived_id;
+	struct capability* source;
+	syscall_result_t result;
+
+	syscall_test_init_process_environment();
+	capability_init();
+	caller = syscall_test_spawn_process("syscall/kernel-delegator");
+	client = syscall_test_spawn_process("syscall/kernel-client");
+	caller_thread = process_main_thread(caller);
+	cr_assert_not_null(caller_thread);
+	caller_thread->thread.address_space = NULL;
+	sched_set_current(cpu_current(), &caller_thread->thread);
+	object_id = cap_object_create_kernel(0x710u, syscall_test_cap_handler, NULL);
+	derived_object_id = cap_object_create_kernel(0x711u, syscall_test_cap_handler, NULL);
+	cr_assert_neq(object_id, CAP_OBJECT_ID_INVALID);
+	cr_assert_neq(derived_object_id, CAP_OBJECT_ID_INVALID);
+	source_id = cap_create(object_id, process_pid(caller), CAP_CALL | CAP_EXEC | CAP_DELEGATE, NULL);
+	cr_assert_neq(source_id, CAP_ID_INVALID);
+	result = syscall_dispatch(SYSCALL_CAP_DELEGATE,
+			source_id,
+			process_pid(client),
+			CAP_CALL | CAP_EXEC,
+			(uintptr_t)&child_id,
+			CAP_DELEGATE_FLAG_NONE,
+			0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	result = syscall_dispatch(SYSCALL_CAP_REVOKE, child_id, CAP_EXEC, 0u, 0u, 0u, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+	result = syscall_dispatch(SYSCALL_CAP_REVOKE, child_id, 0u, 0u, 0u, 0u, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_null(cap_lookup(child_id));
+	source = cap_acquire(source_id);
+	cr_assert_not_null(source);
+	derived_id = cap_create(derived_object_id, process_pid(client), CAP_CALL, source);
+	cap_release(source);
+	cr_assert_neq(derived_id, CAP_ID_INVALID);
+	result = syscall_dispatch(SYSCALL_CAP_REVOKE, derived_id, 0u, 0u, 0u, 0u, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+	cr_assert_not_null(cap_lookup(derived_id));
+	cr_assert(cap_destroy_by_id(source_id));
+	cr_assert_null(cap_lookup(derived_id));
+	cr_assert(cap_object_destroy_with_id(derived_object_id));
+	cr_assert(cap_object_destroy_with_id(object_id));
+	syscall_test_reset_state();
+}
+
 Test(syscall, kernel_provider_revocation_requires_explicit_revoke_right) {
 	struct process* caller;
 	struct uthread* caller_thread;

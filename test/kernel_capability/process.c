@@ -85,6 +85,46 @@ Test(kernel_capability_process, validates_exact_capability_target_and_rights) {
 	cr_assert_eq(response.valid, 1u);
 	cr_assert_eq(response.reserved, 0u);
 
+	/* A matching root grant is not a delegation from the supplied process. */
+	request.delegator = process_pid(other);
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), &response, sizeof(response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(response.valid, 0u);
+	cap_object_id_t provider_object = cap_object_create_kernel(0x701u, syscall_test_cap_handler, NULL);
+	cap_object_id_t reference_object = cap_object_create_kernel(0x702u, syscall_test_cap_handler, NULL);
+	cr_assert_neq(provider_object, CAP_OBJECT_ID_INVALID);
+	cr_assert_neq(reference_object, CAP_OBJECT_ID_INVALID);
+	cap_id_t reference = cap_create(reference_object, process_pid(ctx.process), CAP_CALL, NULL);
+	cr_assert_neq(reference, CAP_ID_INVALID);
+	cap_id_t source_id = cap_create(provider_object, process_pid(other), CAP_CALL | CAP_READ | CAP_DELEGATE, NULL);
+	cr_assert_neq(source_id, CAP_ID_INVALID);
+	struct capability* source = cap_acquire(source_id);
+	cr_assert_not_null(source);
+	cap_id_t child_id = cap_delegate_create(source, process_pid(ctx.process), CAP_CALL | CAP_READ, false);
+	cap_release(source);
+	cr_assert_neq(child_id, CAP_ID_INVALID);
+	request.capability = child_id;
+	request.provider_cap = reference;
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), &response, sizeof(response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(response.valid, 1u);
+	request.provider_cap = process_cap;
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), &response, sizeof(response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(response.valid, 0u);
+	request.provider_cap = reference;
+	request.delegator = process_pid(ctx.process);
+	result = kernel_capability_test_call(process_cap, &request, sizeof(request), &response, sizeof(response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(response.valid, 0u);
+	cr_assert(cap_destroy_by_id(source_id));
+	cr_assert(cap_destroy_by_id(reference));
+	cr_assert(cap_object_destroy_with_id(provider_object));
+	cr_assert(cap_object_destroy_with_id(reference_object));
+	request.provider_cap = CAP_ID_INVALID;
+	request.delegator = PROCESS_PID_INVALID;
+	request.capability = matching;
+
 	request.rights = CAP_CALL;
 	result = kernel_capability_test_call(process_cap, &request, sizeof(request), &response, sizeof(response));
 	cr_assert_eq(result.status, SYSCALL_STATUS_OK);

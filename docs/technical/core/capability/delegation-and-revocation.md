@@ -73,10 +73,10 @@ The revoke syscall has additional policy in `syscall_cap_revoke()`:
 - A nonzero argument requests rights reduction and uses ordinary, delegation-only authorization.
 - A caller with `CAP_REVOKE` can use either form on an authorized grant.
 - The owner of a userspace provider endpoint can use either form without `CAP_REVOKE`.
-- For a userspace object, a direct delegator can fully revoke its child without `CAP_REVOKE` when the live parent still targets that caller and contains `CAP_DELEGATE`.
-- Kernel-provider grants have no endpoint-owner or direct-delegator exception. Both rights reduction and full revocation require `CAP_REVOKE`.
+- For either a kernel or a userspace object, a direct delegator can fully revoke its delegated child without `CAP_REVOKE` when the live parent still targets that caller and contains `CAP_DELEGATE`. A lifetime-only edge does not qualify for this exception.
+- Kernel-provider grants have no endpoint-owner exception. Rights reduction and full revocation outside the direct-delegator exception still require `CAP_REVOKE`.
 
-`test/syscall/capability.c` covers userspace direct-child revocation, independent peer grants, and both denied and permitted kernel-provider revocation.
+`test/syscall/capability.c` covers direct-child revocation for both provider kinds, independent peer grants, lifetime-only boundaries, and both denied and permitted kernel-provider revocation.
 
 ## Dropping a handle
 

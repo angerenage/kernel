@@ -49,8 +49,8 @@ static syscall_result_t process_validate_capability_handler(const struct cap_req
 	if (request.capability == CAP_ID_INVALID) return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
 	capability = cap_acquire(request.capability);
 	if (capability != NULL) {
-		response.valid = capability->target == process_pid(target) && cap_is_valid(capability) == CAP_OK &&
-		                 cap_rights(capability) == request.rights;
+		response.valid = cap_validate_target(
+				capability, process_pid(target), request.rights, request.delegator, request.provider_cap);
 		cap_release(capability);
 	}
 	return cap_kernel_write_response(req, &response, sizeof(response));

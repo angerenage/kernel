@@ -104,8 +104,8 @@ static syscall_status_t resolve_loader(const char* service, struct cached_loader
 	return SYSCALL_STATUS_OK;
 }
 
-static syscall_status_t loader_load(cap_id_t loader_cap, cap_id_t file_cap, const char* name, size_t name_size,
-		struct program_load_result* out_result) {
+static syscall_status_t loader_load(cap_id_t loader_cap, cap_id_t domain_cap, cap_id_t file_cap, const char* name,
+		size_t name_size, struct program_load_result* out_result) {
 	struct loader_v1_load_request* request;
 	struct loader_v1_load_response response;
 	size_t request_size;
@@ -121,6 +121,7 @@ static syscall_status_t loader_load(cap_id_t loader_cap, cap_id_t file_cap, cons
 	*request = (struct loader_v1_load_request){
 		.header = {.op = LOADER_V1_OP_LOAD},
 		.file_cap = file_cap,
+		.domain_cap = domain_cap,
 		.name_size = (uint32_t)name_size,
 	};
 	memcpy(request + 1, name, name_size);
@@ -137,46 +138,88 @@ static syscall_status_t loader_load(cap_id_t loader_cap, cap_id_t file_cap, cons
 	return SYSCALL_STATUS_OK;
 }
 
-static syscall_status_t program_load_locked(const char* service, cap_id_t file_cap, const char* name, size_t name_size,
-		struct program_load_result* out_result) {
+static void cancel_loaded_program(struct program_load_result* load) {
+	if (load->load_cap != CAP_ID_INVALID && program_cancel(load->load_cap) == SYSCALL_STATUS_OK)
+		*load = (struct program_load_result){.load_cap = CAP_ID_INVALID, .process_id = PROCESS_PID_INVALID};
+}
+
+static syscall_status_t program_load_locked(const char* service, cap_id_t domain_cap, cap_id_t file_cap,
+		const char* name, size_t name_size, struct program_load_result* out_result) {
 	struct cached_loader loader;
 	cap_id_t delegated_file = CAP_ID_INVALID;
+	cap_id_t delegated_domain = CAP_ID_INVALID;
 	syscall_status_t cleanup_status;
 	syscall_status_t status;
+	bool valid = false;
 
+	/* Temporary delegations must have a parent directly owned by this caller. */
+	status = cap_valid(domain_cap, &valid);
+	if (status != SYSCALL_STATUS_OK) return status;
+	if (!valid) return SYSCALL_STATUS_DENIED;
+	status = cap_valid(file_cap, &valid);
+	if (status != SYSCALL_STATUS_OK) return status;
+	if (!valid) return SYSCALL_STATUS_DENIED;
 	status = resolve_loader(service, &loader);
 	if (status != SYSCALL_STATUS_OK) return status;
 	status = cap_delegate(file_cap, loader.owner, LOADER_V1_FILE_CAP_RIGHTS, &delegated_file);
 	if (status != SYSCALL_STATUS_OK) return status;
-	status = loader_load(loader.capability, delegated_file, name, name_size, out_result);
+	status = cap_delegate(domain_cap, loader.owner, LOADER_V1_DOMAIN_CAP_RIGHTS, &delegated_domain);
+	if (status == SYSCALL_STATUS_OK)
+		status = loader_load(loader.capability, delegated_domain, delegated_file, name, name_size, out_result);
+
+	/* Revoke both, including when LOAD or the second delegation failed. */
 	cleanup_status = cap_revoke(delegated_file, 0u);
+	if (delegated_domain != CAP_ID_INVALID) {
+		syscall_status_t domain_status = cap_revoke(delegated_domain, 0u);
+		if (cleanup_status == SYSCALL_STATUS_OK) cleanup_status = domain_status;
+	}
 	if (cleanup_status != SYSCALL_STATUS_OK) {
-		if (status == SYSCALL_STATUS_OK && out_result->load_cap != CAP_ID_INVALID &&
-				program_cancel(out_result->load_cap) == SYSCALL_STATUS_OK) {
-			*out_result = (struct program_load_result){
-				.load_cap = CAP_ID_INVALID,
-				.process_id = PROCESS_PID_INVALID,
-			};
-		}
+		cancel_loaded_program(out_result);
 		return cleanup_status;
 	}
 	return status;
 }
 
-syscall_status_t program_load(const char* service, cap_id_t file_cap, const char* name, size_t name_size,
-		struct program_load_result* out_result) {
+syscall_status_t program_load_in_domain(const char* service, cap_id_t domain_cap, cap_id_t file_cap, const char* name,
+		size_t name_size, struct program_load_result* out_result) {
 	syscall_status_t status;
 
-	if (service == NULL || file_cap == CAP_ID_INVALID || name == NULL || name_size == 0u || out_result == NULL ||
+	if (out_result == NULL) return SYSCALL_STATUS_BAD_ARGUMENT;
+	*out_result = (struct program_load_result){.load_cap = CAP_ID_INVALID, .process_id = PROCESS_PID_INVALID};
+	if (service == NULL || domain_cap == CAP_ID_INVALID || file_cap == CAP_ID_INVALID || name == NULL ||
+			name_size == 0u || memchr(name, '\0', name_size) != NULL)
+		return SYSCALL_STATUS_BAD_ARGUMENT;
+	loader_cache_lock();
+	status = program_load_locked(service, domain_cap, file_cap, name, name_size, out_result);
+	loader_cache_unlock();
+	return status;
+}
+
+syscall_status_t program_load(const char* service, cap_id_t file_cap, const char* name, size_t name_size,
+		struct program_load_result* out_result) {
+	struct self_info self = {0};
+	syscall_status_t status;
+	syscall_status_t cleanup_status = SYSCALL_STATUS_OK;
+	if (out_result == NULL) return SYSCALL_STATUS_BAD_ARGUMENT;
+	*out_result = (struct program_load_result){.load_cap = CAP_ID_INVALID, .process_id = PROCESS_PID_INVALID};
+	if (service == NULL || file_cap == CAP_ID_INVALID || name == NULL || name_size == 0u ||
 			memchr(name, '\0', name_size) != NULL)
 		return SYSCALL_STATUS_BAD_ARGUMENT;
-	*out_result = (struct program_load_result){
-		.load_cap = CAP_ID_INVALID,
-		.process_id = PROCESS_PID_INVALID,
-	};
-	loader_cache_lock();
-	status = program_load_locked(service, file_cap, name, name_size, out_result);
-	loader_cache_unlock();
+	status = process_self_info(&self);
+	if (status == SYSCALL_STATUS_OK) {
+		if (self.domain_cap == CAP_ID_INVALID) status = SYSCALL_STATUS_FAILED;
+		else status = program_load_in_domain(service, self.domain_cap, file_cap, name, name_size, out_result);
+	}
+	const cap_id_t caps[] = {self.domain_cap, self.main_thread_cap, self.address_space_cap, self.self_cap};
+	for (size_t i = 0u; i < sizeof(caps) / sizeof(caps[0]); i++) {
+		if (caps[i] == CAP_ID_INVALID) continue;
+		syscall_status_t drop_status = cap_drop(caps[i]);
+		if (cleanup_status == SYSCALL_STATUS_OK) cleanup_status = drop_status;
+	}
+	if (cleanup_status != SYSCALL_STATUS_OK) {
+		cancel_loaded_program(out_result);
+		return cleanup_status;
+	}
 	return status;
 }
 

@@ -566,7 +566,7 @@ syscall_result_t syscall_cap_revoke(
 	endpoint_owner = userspace_object && revoke_object->endpoint->owner_pid == caller_pid;
 	if ((cap_rights(cap) & CAP_REVOKE) == 0u && !endpoint_owner) {
 		cap_object_release(revoke_object);
-		if (userspace_object && rights == 0u && cap_revoke_direct_child(caller_pid, cap)) {
+		if (rights == 0u && cap_revoke_direct_child(caller_pid, cap)) {
 			cap_release(cap);
 			return syscall_result_ok(0u);
 		}
