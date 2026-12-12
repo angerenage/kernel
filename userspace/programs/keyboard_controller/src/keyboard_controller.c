@@ -915,6 +915,7 @@ bool keyboard_controller_initialize(struct keyboard_controller* controller) {
 				KEYBOARD_CONTROLLER_OBJECT_ID,
 				controller->pid,
 				CAP_CALL | CAP_READ | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&controller->service_cap);
 	if (status == SYSCALL_STATUS_OK && !keyboard_controller_server_start(controller)) status = SYSCALL_STATUS_FAILED;
 	if (status == SYSCALL_STATUS_OK) {

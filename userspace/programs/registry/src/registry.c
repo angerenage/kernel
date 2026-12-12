@@ -59,7 +59,8 @@ static bool publish_liveness_object(process_id_t owner, uint64_t* out_object_id)
 
 	if (owner == PROCESS_PID_INVALID || out_object_id == NULL || next_liveness_object_id == 0u) return false;
 	object_id = next_liveness_object_id++;
-	if (cap_publish(registry_endpoint, object_id, owner, CAP_READ, NULL) != SYSCALL_STATUS_OK) return false;
+	if (cap_publish(registry_endpoint, object_id, owner, CAP_READ, CAP_ID_INVALID, NULL) != SYSCALL_STATUS_OK)
+		return false;
 	*out_object_id = object_id;
 	return true;
 }

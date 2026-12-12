@@ -890,8 +890,12 @@ int supervisor_run(struct init_state* init, cap_id_t registry_process_cap) {
 	if (status != SYSCALL_STATUS_OK) return 1;
 	status = channel_create(&supervisor_endpoint, &supervisor_activity);
 	if (status == SYSCALL_STATUS_OK)
-		status = cap_publish(
-				supervisor_endpoint, SUPERVISOR_CONTROL_OBJECT_ID, supervisor_pid, CAP_CALL, &supervisor_control);
+		status = cap_publish(supervisor_endpoint,
+				SUPERVISOR_CONTROL_OBJECT_ID,
+				supervisor_pid,
+				CAP_CALL,
+				CAP_ID_INVALID,
+				&supervisor_control);
 	if (status != SYSCALL_STATUS_OK) return 1;
 	{
 		struct signal_message pending;

@@ -823,6 +823,7 @@ bool input_manager_initialize(struct input_manager* manager) {
 				INPUT_MANAGER_OBJECT_ID,
 				manager->pid,
 				CAP_CALL | CAP_READ | CAP_WRITE | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&manager->service_cap);
 	if (status == SYSCALL_STATUS_OK && !input_manager_server_start(manager)) status = SYSCALL_STATUS_FAILED;
 	if (status == SYSCALL_STATUS_OK) {

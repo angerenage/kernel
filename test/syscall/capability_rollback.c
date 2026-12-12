@@ -75,8 +75,8 @@ Test(capability_syscall, publish_output_failure_rolls_back_new_capability_and_ob
 			(uintptr_t)process_pid(process),
 			(uintptr_t)object_id,
 			(uintptr_t)CAP_READ,
-			invalid_cap_output_pointer(),
-			0u);
+			(uintptr_t)CAP_ID_INVALID,
+			invalid_cap_output_pointer());
 
 	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
 	cr_assert_eq(capability_count(), caps_before, "failed publish left an unreachable capability record");
@@ -111,8 +111,8 @@ Test(capability_syscall, publish_output_failure_preserves_preexisting_object) {
 			(uintptr_t)process_pid(process),
 			(uintptr_t)object_id,
 			(uintptr_t)CAP_READ,
-			invalid_cap_output_pointer(),
-			0u);
+			(uintptr_t)CAP_ID_INVALID,
+			invalid_cap_output_pointer());
 	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
 	cr_assert_eq(capability_count(), caps_before, "failed publish leaked a capability for a preexisting object");
 	cr_assert_eq(capability_object_count(), objects_before, "rollback must preserve preexisting objects");
@@ -169,13 +169,13 @@ Test(capability_syscall, derive_output_failure_rolls_back_child_and_new_object) 
 	objects_before = capability_object_count();
 	caps_before = capability_count();
 
-	result = syscall_dispatch(SYSCALL_CAP_DERIVE,
-			(uintptr_t)base_cap_id,
+	result = syscall_dispatch(SYSCALL_CAP_CREATE,
+			(uintptr_t)channel->id,
 			(uintptr_t)process_pid(process),
 			(uintptr_t)derived_object_id,
 			(uintptr_t)CAP_READ,
 			invalid_cap_output_pointer(),
-			0u);
+			(uintptr_t)base_cap_id);
 	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
 	cr_assert_eq(capability_count(), caps_before, "failed derive left an unreachable child capability");
 	cr_assert_eq(
@@ -185,6 +185,114 @@ Test(capability_syscall, derive_output_failure_rolls_back_child_and_new_object) 
 	cr_assert(cap_destroy_by_id(base_cap_id));
 	cr_assert(cap_object_destroy_with_id(base_object_id));
 	cr_assert_eq(channel_destroy(channel, process_pid(process)), CHANNEL_OK);
+	destroy_current_process(process);
+}
+
+Test(capability_syscall, derive_requires_owned_destination_and_explicit_authority) {
+	struct process* process = make_current_process("cap/derive-cross-provider");
+	struct process* provider = syscall_test_spawn_process("cap/foreign-provider");
+	cr_assert_not_null(provider);
+	process_id_t pid = process_pid(process);
+	process_id_t provider_pid = process_pid(provider);
+	struct channel* foreign = channel_create(provider_pid, false);
+	struct channel* owned = channel_create(pid, false);
+	cr_assert_not_null(foreign);
+	cr_assert_not_null(owned);
+	cap_object_id_t base_object = cap_object_create(0x2010u, foreign, NULL);
+	cr_assert_neq(base_object, CAP_OBJECT_ID_INVALID);
+	cap_id_t base = cap_create(base_object, pid, CAP_DERIVE | CAP_REVOKE, NULL);
+	cap_id_t restricted = cap_create(base_object, pid, CAP_READ, NULL);
+	cap_id_t unrelated = cap_create(base_object, provider_pid, CAP_DERIVE, NULL);
+	cr_assert_neq(base, CAP_ID_INVALID);
+	cr_assert_neq(restricted, CAP_ID_INVALID);
+	cr_assert_neq(unrelated, CAP_ID_INVALID);
+	const cap_rights_t rights = CAP_CALL | CAP_WRITE | CAP_DELEGATE;
+	const uint64_t object_id = 0x2011u;
+	size_t caps_before = capability_count();
+	size_t objects_before = capability_object_count();
+	syscall_result_t result;
+
+	result = syscall_dispatch(SYSCALL_CAP_CREATE, foreign->id, pid, object_id, rights, base, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+	cr_assert_eq(result.value, 0u);
+	result = syscall_dispatch(SYSCALL_CAP_CREATE, owned->id, pid, object_id, rights, restricted, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+	result = syscall_dispatch(SYSCALL_CAP_CREATE, owned->id, pid, object_id, rights, unrelated, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+	cr_assert_eq(result.value, 4u);
+	cr_assert_eq(capability_count(), caps_before);
+	cr_assert_eq(capability_object_count(), objects_before);
+
+	result = syscall_dispatch(SYSCALL_CAP_CREATE, owned->id, pid, object_id, rights, base, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cap_id_t derived_id = (cap_id_t)result.value;
+	struct capability* derived = cap_acquire(derived_id);
+	cr_assert_not_null(derived);
+	cr_assert_eq(cap_rights(derived), rights);
+	cr_assert_eq(derived->parent->cap_id, base);
+	cr_assert_eq(cap_is_authorized(provider_pid, derived), CAP_NOT_AUTHORIZED);
+	struct cap_object* object = cap_object_acquire(derived->cap_object_id);
+	cr_assert_not_null(object);
+	cr_assert_eq(object->endpoint, owned);
+	cr_assert_eq(object->object_id, object_id);
+
+	/* Failed publication of a second grant must not unpublish the shared object. */
+	caps_before = capability_count();
+	objects_before = capability_object_count();
+	result =
+			syscall_dispatch(SYSCALL_CAP_CREATE, owned->id, pid, object_id, rights, base, invalid_cap_output_pointer());
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+	cr_assert_eq(capability_count(), caps_before);
+	cr_assert_eq(capability_object_count(), objects_before);
+	cr_assert_eq(cap_is_valid(derived), CAP_OK);
+
+	/* Publishing under the very same object is delegation, not derivation. */
+	cap_id_t same_parent = cap_create(derived->cap_object_id, pid, CAP_DERIVE, NULL);
+	cr_assert_neq(same_parent, CAP_ID_INVALID);
+	result = syscall_dispatch(SYSCALL_CAP_CREATE, owned->id, pid, object_id, CAP_WRITE, same_parent, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_BAD_ARGUMENT);
+	cr_assert_eq(result.value, 2u);
+	cr_assert(cap_destroy_by_id(same_parent));
+
+	/* A partial revoke cannot alter an independent rights mask. */
+	result = syscall_dispatch(SYSCALL_CAP_REVOKE, base, CAP_DERIVE, 0u, 0u, 0u, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_eq(cap_rights(derived), rights);
+	result = syscall_dispatch(SYSCALL_CAP_REVOKE, base, 0u, 0u, 0u, 0u, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_null(cap_lookup(derived_id));
+	cap_release(derived);
+	cap_object_release(object);
+	cr_assert(cap_destroy_by_id(restricted));
+	cr_assert(cap_destroy_by_id(unrelated));
+	cr_assert(cap_object_destroy_with_id(base_object));
+	cr_assert_eq(channel_destroy(owned, pid), CHANNEL_OK);
+	cr_assert_eq(channel_destroy(foreign, provider_pid), CHANNEL_OK);
+	/* The fixture tears down the current process; mark the other test thread too. */
+	thread_mark_zombie(&process_main_thread(provider)->thread);
+	cr_assert(process_destroy(provider));
+	destroy_current_process(process);
+}
+
+Test(capability_syscall, derive_accepts_a_kernel_parent) {
+	struct process* process = make_current_process("cap/derive-kernel-parent");
+	process_id_t pid = process_pid(process);
+	struct channel* owned = channel_create(pid, false);
+	cr_assert_not_null(owned);
+	cap_object_id_t base_object = cap_object_create_kernel(0x2012u, side_effecting_cap_handler, NULL);
+	cr_assert_neq(base_object, CAP_OBJECT_ID_INVALID);
+	cap_id_t base = cap_create(base_object, pid, CAP_DERIVE | CAP_REVOKE, NULL);
+	cr_assert_neq(base, CAP_ID_INVALID);
+	syscall_result_t result = syscall_dispatch(SYSCALL_CAP_CREATE, owned->id, pid, 0x2013u, CAP_CALL, base, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cap_id_t derived_id = (cap_id_t)result.value;
+	cr_assert_neq(derived_id, CAP_ID_INVALID);
+	cr_assert_not_null(cap_lookup(derived_id));
+	result = syscall_dispatch(SYSCALL_CAP_REVOKE, base, 0u, 0u, 0u, 0u, 0u);
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	cr_assert_null(cap_lookup(derived_id));
+	cr_assert(cap_object_destroy_with_id(base_object));
+	cr_assert_eq(channel_destroy(owned, pid), CHANNEL_OK);
 	destroy_current_process(process);
 }
 

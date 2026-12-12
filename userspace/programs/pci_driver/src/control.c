@@ -121,6 +121,7 @@ syscall_status_t pci_control_publish(
 			object_id(function),
 			control->pid,
 			PCI_CONTROL_DRIVER_RIGHTS | CAP_DELEGATE,
+			CAP_ID_INVALID,
 			out_capability);
 }
 

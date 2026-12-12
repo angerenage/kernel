@@ -20,11 +20,11 @@ Creation allocates a candidate outside the object-table lock, then rechecks for 
 
 ## Userspace publication
 
-`syscall_cap_create()` in `kernel/src/syscall/capability.c` requires the caller to own the selected endpoint. It creates or reuses the endpoint and provider-object-ID pair, then creates a parentless grant for the requested target process. The capability ID is both the syscall return value and, when requested, copied to an output pointer.
+`syscall_cap_create()` in `kernel/src/syscall/capability.c` requires the caller to own the selected endpoint. It creates or reuses the endpoint and provider-object-ID pair, then creates a grant for the requested target process. The optional parent is `CAP_ID_INVALID` for a root, otherwise it must be an authorized grant on a different object carrying `CAP_DERIVE`. A derived grant has independent rights and shares only the lifetime dependency with its parent. The capability ID is both the syscall return value and, when requested, copied to an output pointer.
 
 Core accepts the requested 64-bit rights mask as opaque data at this point. It does not require a known-rights mask or a nonzero value. Protocols and later operations decide which bits have meaning. The endpoint owner remains authorized for grants routed to that endpoint even when another process is their direct target.
 
-If grant publication or copyout fails, the syscall removes the new grant. It removes the routing object only when this syscall created it, preserving any pre-existing deduplicated object. These cases are covered by `test/syscall/capability_rollback.c`.
+If grant publication or copyout fails, the syscall removes the new grant. It attempts to remove the routing object only when this syscall created it and the object remains unused, preserving pre-existing objects and concurrent successful publications. These cases are covered by `test/syscall/capability_rollback.c`.
 
 ## Capability grants
 

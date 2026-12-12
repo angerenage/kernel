@@ -120,6 +120,7 @@ static bool reconcile(struct xhci_transport* t) {
 							child->object_id,
 							t->pid,
 							USB_TRANSPORT_RIGHTS | CAP_DELEGATE,
+							CAP_ID_INVALID,
 							&child->provider) != SYSCALL_STATUS_OK)
 					return false;
 				if (!publish_child(t, child)) {

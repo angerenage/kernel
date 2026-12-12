@@ -24,7 +24,7 @@
 #define BOOTFS_ROOT_OBJECT_ID 1u
 #define BOOTFS_BOOT_OBJECT_ID 2u
 #define BOOTFS_CLIENT_RIGHTS ((cap_rights_t)(CAP_CALL | CAP_READ | CAP_DELEGATE))
-#define BOOTFS_SOURCE_RIGHTS ((cap_rights_t)(BOOTFS_CLIENT_RIGHTS | CAP_MANAGE))
+#define BOOTFS_SOURCE_RIGHTS ((cap_rights_t)(BOOTFS_CLIENT_RIGHTS | CAP_MANAGE | CAP_DERIVE))
 
 struct bootfs_file {
 	cap_id_t module_cap;
@@ -177,8 +177,12 @@ static bool reply_open_directory(const struct cap_request* call, cap_rights_t ri
 		.header = {.status = FILESYSTEM_STATUS_OK, .reserved = 0u},
 		.info = directory_info(),
 	};
-	syscall_status_t status =
-			cap_derive(bootfs_root_cap, call->caller, BOOTFS_BOOT_OBJECT_ID, CAP_CALL | rights, &response.capability);
+	syscall_status_t status = cap_publish(bootfs_endpoint,
+			BOOTFS_BOOT_OBJECT_ID,
+			call->caller,
+			CAP_CALL | rights,
+			bootfs_root_cap,
+			&response.capability);
 	if (status != SYSCALL_STATUS_OK) return reply_transport(call, status);
 	if (reply_request(call->call_id, &response, sizeof(response), SYSCALL_STATUS_OK)) return true;
 	(void)cap_revoke(response.capability, 0u);
@@ -213,7 +217,12 @@ static bool reply_open_file(
 		release_file(file);
 		return reply_transport(call, SYSCALL_STATUS_FAILED);
 	}
-	status = cap_derive(bootfs_root_cap, call->caller, file_object_id(file), CAP_CALL | rights, &response.capability);
+	status = cap_publish(bootfs_endpoint,
+			file_object_id(file),
+			call->caller,
+			CAP_CALL | rights,
+			bootfs_root_cap,
+			&response.capability);
 	if (status != SYSCALL_STATUS_OK) {
 		release_file(file);
 		return reply_transport(call, status);
@@ -418,7 +427,8 @@ static bool advertise_bootfs(void) {
 	if (status != SYSCALL_STATUS_OK || self.pid == PROCESS_PID_INVALID) return false;
 	status = channel_create(&bootfs_endpoint, &bootfs_activity);
 	if (status != SYSCALL_STATUS_OK) return false;
-	status = cap_publish(bootfs_endpoint, BOOTFS_ROOT_OBJECT_ID, self.pid, BOOTFS_SOURCE_RIGHTS, &bootfs_root_cap);
+	status = cap_publish(
+			bootfs_endpoint, BOOTFS_ROOT_OBJECT_ID, self.pid, BOOTFS_SOURCE_RIGHTS, CAP_ID_INVALID, &bootfs_root_cap);
 	if (status != SYSCALL_STATUS_OK) return false;
 	result = registry_advertise(&selector, FILESYSTEM_PROTOCOL_VERSION_MINOR, bootfs_root_cap, BOOTFS_CLIENT_RIGHTS);
 	return result.status == REGISTRY_STATUS_OK && result.transport_status == SYSCALL_STATUS_OK;

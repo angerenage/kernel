@@ -235,12 +235,14 @@ static void handle_control(const struct cap_request* call, const uint8_t* reques
 				server.base + i * 2u,
 				server.owner,
 				CAP_CALL | CAP_READ | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&response.pairs[i].read_cap);
 		if (status == SYSCALL_STATUS_OK)
 			status = cap_publish(server.endpoint,
 					server.base + i * 2u + 1u,
 					server.owner,
 					CAP_CALL | CAP_WRITE | CAP_DELEGATE,
+					CAP_ID_INVALID,
 					&response.pairs[i].write_cap);
 		if (status != SYSCALL_STATUS_OK) {
 			for (size_t j = 0u; j <= i; j++) {
@@ -296,7 +298,8 @@ static bool ensure_server(void) {
 	if (channel_create(&server.endpoint, &server.activity) != SYSCALL_STATUS_OK) goto fail;
 	server.owner = self.pid;
 	server.next_base = 1u;
-	if (cap_publish(server.endpoint, PIPE_CONTROL_OBJECT, self.pid, CAP_CALL, &server.control) != SYSCALL_STATUS_OK)
+	if (cap_publish(server.endpoint, PIPE_CONTROL_OBJECT, self.pid, CAP_CALL, CAP_ID_INVALID, &server.control) !=
+			SYSCALL_STATUS_OK)
 		goto fail;
 	if (process_spawn_detached_thread(self.self_cap, (uintptr_t)pipe_worker, NULL, 0u, NULL, 0u) != SYSCALL_STATUS_OK)
 		goto fail;

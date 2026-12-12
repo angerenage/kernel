@@ -199,6 +199,7 @@ static bool advertise_terminal(channel_id_t* out_endpoint, cap_id_t* out_activit
 			TERMINAL_SERVICE_OBJECT_ID,
 			self.pid,
 			TERMINAL_CLIENT_RIGHTS | CAP_MANAGE | CAP_DELEGATE_PEER,
+			CAP_ID_INVALID,
 			&service_cap);
 	if (status != SYSCALL_STATUS_OK) goto cleanup;
 	result = registry_advertise_with_rights(&selector,

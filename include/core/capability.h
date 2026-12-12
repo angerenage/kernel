@@ -65,6 +65,8 @@ struct capability {
 	struct cap_object* grant_change_object;
 	cap_rights_t grant_change_rights;
 	bool removed;
+	/* Parent edge is a lifetime dependency, not an authority delegation. */
+	bool lifetime_only;
 	bool grant_change_removed;
 	bool grant_change_pending;
 	uint64_t reference_count;
@@ -169,6 +171,10 @@ size_t cap_object_active_call_count(struct cap_object* object);
 /* Create a fresh capability grant and return its stable ID. */
 cap_id_t cap_create(cap_object_id_t cap_object_id, process_id_t target, cap_rights_t rights, struct capability* parent);
 
+/* Publish an owned userspace object, optionally below an authorized CAP_DERIVE grant. */
+cap_id_t cap_publish_create(process_id_t caller, struct capability* base, cap_object_id_t object_id,
+		struct channel* endpoint, uint64_t provider_object_id, process_id_t target, cap_rights_t rights);
+
 /* Delegate from source as either a child or a peer grant. Peer grants use source's parent as their parent. */
 cap_id_t cap_delegate_create(struct capability* source, process_id_t target, cap_rights_t rights, bool peer);
 
@@ -187,7 +193,7 @@ cap_rights_t cap_rights(const struct capability* capability);
 /* Check if a capability has been removed. */
 bool cap_is_removed(const struct capability* capability);
 
-/* Remove rights from capability and every descendant. */
+/* Remove rights from capability and descendants connected only by delegation edges. */
 bool cap_remove_rights(struct capability* capability, cap_rights_t rights);
 
 /* Remove a capability and its delegation subtree. Retained records remain alive until their final cap_release(). */
@@ -205,8 +211,11 @@ bool cap_drop(struct capability* capability);
 /* Drop every capability held by target while preserving grants delegated to other processes. */
 void cap_drop_for_process(process_id_t target);
 
-/* Check whether caller is authorized to use a capability by walking the parent chain. */
+/* Check whether caller is authorized to use a capability through delegation edges. */
 enum cap_result cap_is_authorized(process_id_t caller, struct capability* cap);
+
+/* Check ancestry for full revocation only; the syscall still checks revocation rights. */
+enum cap_result cap_is_authorized_for_revocation(process_id_t caller, struct capability* cap);
 
 /* Validate that a retained capability record is still part of the live capability topology. */
 enum cap_result cap_is_valid(struct capability* cap);

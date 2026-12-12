@@ -677,6 +677,7 @@ syscall_status_t ps2_input_server_create(const char* service, enum input_device_
 				PS2_INPUT_SERVER_OBJECT_ID,
 				self.pid,
 				CAP_CALL | CAP_READ | CAP_WRITE | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&server->service_cap);
 	}
 	if (status == SYSCALL_STATUS_OK) {

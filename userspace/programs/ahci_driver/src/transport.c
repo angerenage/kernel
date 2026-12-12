@@ -186,9 +186,12 @@ static bool dispatch_open(struct ahci_transport* transport, struct ahci_port* po
 	response.kind = port->kind;
 	response.port = port->index;
 	response.max_transfer_size = AHCI_TRANSPORT_MAX_TRANSFER;
-	if (cap_publish(
-				transport->endpoint, session->object_id, call->caller, AHCI_SESSION_RIGHTS, &response.session_cap) !=
-			SYSCALL_STATUS_OK) {
+	if (cap_publish(transport->endpoint,
+				session->object_id,
+				call->caller,
+				AHCI_SESSION_RIGHTS,
+				CAP_ID_INVALID,
+				&response.session_cap) != SYSCALL_STATUS_OK) {
 		release_session(session);
 		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
 	}
@@ -341,6 +344,7 @@ static bool add_port(struct ahci_transport* transport, volatile struct ahci_port
 				port->object_id,
 				transport->pid,
 				AHCI_PORT_PROVIDER_RIGHTS,
+				CAP_ID_INVALID,
 				&port->transport_cap) != SYSCALL_STATUS_OK) {
 		fprintf(stderr, "ahci: port %u could not publish its transport capability\n", index);
 		ahci_port_deinitialize(port);

@@ -74,7 +74,6 @@ SYSCALL_NAMES = (
     "signal_try_wait",
     "cap_create",
     "cap_delegate",
-    "cap_derive",
     "cap_call",
     "cap_reply",
     "cap_revoke",

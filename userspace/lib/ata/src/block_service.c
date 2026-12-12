@@ -259,6 +259,7 @@ static bool dispatch_open(struct ata_block_service* service, uint64_t block_offs
 				session->object_id,
 				call->caller,
 				call->rights & (service->info->writable ? ATA_BLOCK_SESSION_RIGHTS : BLOCK_READER_RIGHTS),
+				CAP_ID_INVALID,
 				&response.session_cap) != SYSCALL_STATUS_OK) {
 		release_session(service->transport, session);
 		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
@@ -300,6 +301,7 @@ static bool dispatch_slice(struct ata_block_service* service, uint64_t parent_of
 				slice->object_id,
 				call->caller,
 				(call->rights & ATA_BLOCK_SESSION_RIGHTS) | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&response.root_cap) != SYSCALL_STATUS_OK) {
 		*slice = (struct ata_block_slice){0};
 		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
@@ -589,9 +591,12 @@ bool ata_block_service_run(cap_id_t device_cap, const struct ata_transport* tran
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
 	if (channel_create(&service.endpoint, &service.activity_cap) != SYSCALL_STATUS_OK) goto done;
-	if (cap_publish(
-				service.endpoint, ATA_BLOCK_ROOT_OBJECT, service.pid, ATA_BLOCK_PROVIDER_RIGHTS, &service.root_cap) !=
-			SYSCALL_STATUS_OK)
+	if (cap_publish(service.endpoint,
+				ATA_BLOCK_ROOT_OBJECT,
+				service.pid,
+				ATA_BLOCK_PROVIDER_RIGHTS,
+				CAP_ID_INVALID,
+				&service.root_cap) != SYSCALL_STATUS_OK)
 		goto done;
 	if (!create_child(device_cap, service.root_cap, info)) goto done;
 	printf("%s: port %u published read%s block:%s (%llu blocks of %u bytes)\n",

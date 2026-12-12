@@ -51,6 +51,7 @@ syscall_result_t syscall_cap_create(
 		uintptr_t arg0, uintptr_t arg1, uintptr_t arg2, uintptr_t arg3, uintptr_t arg4, uintptr_t arg5) {
 	struct process* process;
 	struct channel* endpoint;
+	struct capability* parent = NULL;
 	cap_object_id_t cap_object_id;
 	process_id_t caller_pid;
 	process_id_t target;
@@ -59,8 +60,6 @@ syscall_result_t syscall_cap_create(
 	cap_id_t cap_id;
 	syscall_result_t copy_result;
 	bool object_created;
-
-	(void)arg5;
 
 	process = process_current();
 	if (process == NULL) return syscall_result_error(SYSCALL_STATUS_UNAVAILABLE, 0u);
@@ -81,24 +80,43 @@ syscall_result_t syscall_cap_create(
 		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
 	}
 
+	if (arg4 != CAP_ID_INVALID) {
+		parent = cap_acquire((cap_id_t)arg4);
+		if (parent == NULL || cap_is_authorized(caller_pid, parent) != CAP_OK ||
+				(cap_rights(parent) & CAP_DERIVE) == 0u) {
+			cap_release(parent);
+			channel_release(endpoint);
+			return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 4u);
+		}
+	}
+
 	cap_object_id = cap_object_create(object_id, endpoint, &object_created);
 	if (cap_object_id == CAP_OBJECT_ID_INVALID) {
+		cap_release(parent);
 		channel_release(endpoint);
 		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
 	}
 
-	cap_id = cap_create(cap_object_id, target, rights, NULL);
+	if (parent != NULL && cap_object_id == parent->cap_object_id) {
+		if (object_created) (void)cap_object_unpublish_if_unused(endpoint, object_id);
+		cap_release(parent);
+		channel_release(endpoint);
+		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 2u);
+	}
+
+	cap_id = cap_publish_create(caller_pid, parent, cap_object_id, endpoint, object_id, target, rights);
+	cap_release(parent);
 	if (cap_id == CAP_ID_INVALID) {
-		if (object_created) (void)cap_object_destroy_with_id(cap_object_id);
+		if (object_created) (void)cap_object_unpublish_if_unused(endpoint, object_id);
 		channel_release(endpoint);
 		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
 	}
 
-	if (arg4 != 0u) {
-		copy_result = syscall_copy_to_user(syscall_current_user_space(), arg4, &cap_id, sizeof(cap_id), 4u);
+	if (arg5 != 0u) {
+		copy_result = syscall_copy_to_user(syscall_current_user_space(), arg5, &cap_id, sizeof(cap_id), 5u);
 		if (copy_result.status != SYSCALL_STATUS_OK) {
 			(void)cap_destroy_by_id(cap_id);
-			if (object_created) (void)cap_object_destroy_with_id(cap_object_id);
+			if (object_created) (void)cap_object_unpublish_if_unused(endpoint, object_id);
 			channel_release(endpoint);
 			return copy_result;
 		}
@@ -184,100 +202,6 @@ syscall_result_t syscall_cap_delegate(
 	}
 
 	cap_release(source);
-	return syscall_result_ok((uintptr_t)cap_id);
-}
-
-syscall_result_t syscall_cap_derive(
-		uintptr_t arg0, uintptr_t arg1, uintptr_t arg2, uintptr_t arg3, uintptr_t arg4, uintptr_t arg5) {
-	struct process* process;
-	struct capability* base;
-	cap_object_id_t derived_object_id;
-	process_id_t caller_pid;
-	process_id_t target;
-	uint64_t object_id;
-	cap_rights_t rights;
-	cap_id_t cap_id;
-	enum cap_result auth_result;
-	enum cap_result valid_result;
-	syscall_result_t copy_result;
-	bool object_created;
-
-	(void)arg5;
-
-	process = process_current();
-	if (process == NULL) return syscall_result_error(SYSCALL_STATUS_UNAVAILABLE, 0u);
-
-	caller_pid = process_pid(process);
-
-	if (arg0 == CAP_ID_INVALID) return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
-	base = cap_acquire((cap_id_t)arg0);
-	if (base == NULL) return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
-
-	target = (process_id_t)arg1;
-	if (target == PROCESS_PID_INVALID) {
-		cap_release(base);
-		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 1u);
-	}
-
-	object_id = (uint64_t)arg2;
-	rights = (cap_rights_t)arg3;
-
-	auth_result = cap_is_authorized(caller_pid, base);
-	if (auth_result != CAP_OK) {
-		cap_release(base);
-		return syscall_cap_result_to_syscall(auth_result, 0u);
-	}
-
-	valid_result = cap_is_valid(base);
-	if (valid_result != CAP_OK) {
-		cap_release(base);
-		return syscall_cap_result_to_syscall(valid_result, 0u);
-	}
-
-	if ((rights & ~cap_rights(base)) != 0u) {
-		cap_release(base);
-		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 3u);
-	}
-
-	struct cap_object* base_object = cap_object_acquire(base->cap_object_id);
-	if (base_object == NULL || base_object->endpoint == NULL) {
-		cap_object_release(base_object);
-		cap_release(base);
-		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
-	}
-
-	if ((cap_rights(base) & CAP_DERIVE) == 0u && base_object->endpoint->owner_pid != caller_pid) {
-		cap_object_release(base_object);
-		cap_release(base);
-		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
-	}
-
-	derived_object_id = cap_object_create(object_id, base_object->endpoint, &object_created);
-	if (derived_object_id == CAP_OBJECT_ID_INVALID) {
-		cap_object_release(base_object);
-		cap_release(base);
-		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
-	}
-
-	cap_id = cap_create(derived_object_id, target, rights, base);
-	cap_object_release(base_object);
-	if (cap_id == CAP_ID_INVALID) {
-		if (object_created) (void)cap_object_destroy_with_id(derived_object_id);
-		cap_release(base);
-		return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
-	}
-
-	if (arg4 != 0u) {
-		copy_result = syscall_copy_to_user(syscall_current_user_space(), arg4, &cap_id, sizeof(cap_id), 4u);
-		if (copy_result.status != SYSCALL_STATUS_OK) {
-			(void)cap_destroy_by_id(cap_id);
-			if (object_created) (void)cap_object_destroy_with_id(derived_object_id);
-			cap_release(base);
-			return copy_result;
-		}
-	}
-
-	cap_release(base);
 	return syscall_result_ok((uintptr_t)cap_id);
 }
 
@@ -625,7 +549,7 @@ syscall_result_t syscall_cap_revoke(
 	cap = cap_acquire((cap_id_t)arg0);
 	if (cap == NULL) return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
 
-	auth_result = cap_is_authorized(caller_pid, cap);
+	auth_result = rights == 0u ? cap_is_authorized_for_revocation(caller_pid, cap) : cap_is_authorized(caller_pid, cap);
 	if (auth_result != CAP_OK) {
 		cap_release(cap);
 		return syscall_cap_result_to_syscall(auth_result, 0u);

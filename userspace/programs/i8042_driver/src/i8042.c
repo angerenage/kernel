@@ -499,6 +499,7 @@ static bool initialize_transport(struct i8042* controller, struct i8042_ps2_port
 				port->object_id,
 				controller->pid,
 				I8042_TRANSPORT_PROVIDER_RIGHTS,
+				CAP_ID_INVALID,
 				&port->transport_cap) != SYSCALL_STATUS_OK)
 		return false;
 	port->transport_published = true;

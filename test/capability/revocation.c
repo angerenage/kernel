@@ -217,3 +217,82 @@ Test(capability, removed_parent_cannot_gain_new_descendants) {
 	cap_release(parent);
 	cr_assert(cap_object_destroy(object));
 }
+
+Test(capability, derived_objects_only_share_lifetime) {
+	struct capability* root;
+	struct capability* ordinary;
+	struct capability* derived;
+	struct capability* child;
+	struct capability* roundtrip;
+	struct capability* peer;
+	struct cap_object* retained = NULL;
+	cap_id_t ordinary_id, derived_id, child_id, roundtrip_id, peer_id;
+	const cap_rights_t derived_rights = CAP_CALL | CAP_READ | CAP_WRITE | CAP_DELEGATE | CAP_DELEGATE_PEER;
+
+	cap_test_setup();
+	cap_object_id_t first = cap_object_create(0x105u, NULL, NULL);
+	cap_object_id_t second = cap_object_create(0x106u, NULL, NULL);
+	cr_assert_neq(first, CAP_OBJECT_ID_INVALID);
+	cr_assert_neq(second, CAP_OBJECT_ID_INVALID);
+	root = cap_acquire(cap_create(first, 20u, CAP_READ | CAP_WRITE | CAP_DELEGATE, NULL));
+	cr_assert_not_null(root);
+	ordinary_id = cap_delegate_create(root, 21u, CAP_READ | CAP_WRITE, false);
+	ordinary = cap_acquire(ordinary_id);
+	cr_assert_not_null(ordinary);
+	derived_id = cap_create(second, 22u, derived_rights, root);
+	derived = cap_acquire(derived_id);
+	cr_assert_not_null(derived);
+	child_id = cap_delegate_create(derived, 23u, CAP_READ | CAP_CALL, false);
+	child = cap_acquire(child_id);
+	cr_assert_not_null(child);
+	/* Returning to the original object does not reconnect the authority chain. */
+	roundtrip_id = cap_create(first, 24u, derived_rights, derived);
+	roundtrip = cap_acquire(roundtrip_id);
+	cr_assert_not_null(roundtrip);
+
+	cr_assert_eq(cap_is_authorized(20u, ordinary), CAP_OK);
+	cr_assert_eq(cap_is_authorized(20u, derived), CAP_NOT_AUTHORIZED);
+	cr_assert_eq(cap_is_authorized(20u, roundtrip), CAP_NOT_AUTHORIZED);
+	cr_assert_eq(cap_is_authorized(22u, child), CAP_OK);
+	cr_assert_eq(cap_is_authorized_for_revocation(20u, roundtrip), CAP_OK);
+	cr_assert_eq(cap_object_acquire_for_use(20u, child_id, CAP_READ, &retained, NULL), CAP_NOT_AUTHORIZED);
+	cr_assert_null(retained);
+	cr_assert_eq(cap_object_begin_call(20u, derived, &retained, NULL), CAP_NOT_AUTHORIZED);
+	cr_assert_null(retained);
+
+	cr_assert(cap_remove_rights(root, CAP_READ));
+	cr_assert_eq(cap_rights(ordinary), CAP_WRITE);
+	cr_assert_eq(cap_rights(derived), derived_rights);
+	cr_assert_eq(cap_rights(child), CAP_READ | CAP_CALL);
+	cr_assert_eq(cap_rights(roundtrip), derived_rights);
+
+	cr_assert(cap_drop(derived));
+	cr_assert_null(cap_lookup(derived_id));
+	cr_assert_eq(roundtrip->parent, root);
+	cr_assert_eq(cap_is_authorized(20u, roundtrip), CAP_NOT_AUTHORIZED);
+	peer_id = cap_delegate_create(roundtrip, 25u, CAP_WRITE | CAP_CALL, true);
+	peer = cap_acquire(peer_id);
+	cr_assert_not_null(peer);
+	cr_assert_eq(peer->parent, root);
+	cr_assert_eq(cap_is_authorized(20u, peer), CAP_NOT_AUTHORIZED);
+	cr_assert(cap_remove_rights(root, CAP_WRITE));
+	cr_assert_eq(cap_rights(ordinary), 0u);
+	cr_assert_eq(cap_rights(roundtrip), derived_rights);
+	cr_assert_eq(cap_rights(peer), CAP_WRITE | CAP_CALL);
+	cr_assert(cap_destroy(roundtrip));
+	cr_assert_eq(cap_is_valid(peer), CAP_OK);
+	cr_assert(cap_destroy(root));
+	cr_assert_null(cap_lookup(ordinary_id));
+	cr_assert_null(cap_lookup(child_id));
+	cr_assert_null(cap_lookup(roundtrip_id));
+	cr_assert_null(cap_lookup(peer_id));
+
+	cap_release(peer);
+	cap_release(roundtrip);
+	cap_release(child);
+	cap_release(derived);
+	cap_release(ordinary);
+	cap_release(root);
+	cr_assert(cap_object_destroy_with_id(second));
+	cr_assert(cap_object_destroy_with_id(first));
+}

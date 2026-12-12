@@ -150,8 +150,12 @@ static bool begin_builder(struct device_server* server, const struct cap_request
 	if (call->response_capacity < sizeof(response)) return reply_status(call, SYSCALL_STATUS_BAD_ARGUMENT);
 	status = dm_builder_begin(&server->state, parent, owner_binding, owner_generation, &builder);
 	if (status != SYSCALL_STATUS_OK) return reply_status(call, status);
-	status = cap_publish(
-			server->endpoint, builder->object_id, call->caller, DEVICE_BUILDER_CAP_RIGHTS, &response.builder_cap);
+	status = cap_publish(server->endpoint,
+			builder->object_id,
+			call->caller,
+			DEVICE_BUILDER_CAP_RIGHTS,
+			CAP_ID_INVALID,
+			&response.builder_cap);
 	if (status != SYSCALL_STATUS_OK) {
 		dm_builder_abort(&server->state, builder);
 		return reply_status(call, status);
@@ -315,7 +319,8 @@ static bool builder_commit(struct device_server* server, struct dm_builder* buil
 		dm_builder_abort(&server->state, builder);
 		return reply_status(call, status);
 	}
-	status = cap_publish(server->endpoint, device->id, server->pid, DEVICE_CAP_DRIVER_RIGHTS, &device->manager_cap);
+	status = cap_publish(
+			server->endpoint, device->id, server->pid, DEVICE_CAP_DRIVER_RIGHTS, CAP_ID_INVALID, &device->manager_cap);
 	if (status != SYSCALL_STATUS_OK) {
 		if (device->manager_cap != CAP_ID_INVALID) (void)cap_unpublish(server->endpoint, device->id);
 		dm_device_rollback(&server->state, device);
@@ -630,14 +635,19 @@ bool device_server_init(struct device_server* server) {
 	status = channel_create(&server->endpoint, &server->activity);
 	if (status != SYSCALL_STATUS_OK) goto fail;
 	if (!dm_supervisor_init(server, server->supervisor.self_cap)) goto fail;
-	status = cap_publish(
-			server->endpoint, DEVICE_ROOT_OBJECT_ID, server->pid, DEVICE_ROOT_CAP_RIGHTS, &server->root_cap);
+	status = cap_publish(server->endpoint,
+			DEVICE_ROOT_OBJECT_ID,
+			server->pid,
+			DEVICE_ROOT_CAP_RIGHTS,
+			CAP_ID_INVALID,
+			&server->root_cap);
 	if (status != SYSCALL_STATUS_OK) goto fail;
 	server->root_published = true;
 	status = cap_publish(server->endpoint,
 			DEVICE_MANAGER_CONTROL_OBJECT_ID,
 			server->pid,
 			DEVICE_MANAGER_CONTROL_RIGHTS | CAP_DELEGATE,
+			CAP_ID_INVALID,
 			&server->service_cap);
 	if (status != SYSCALL_STATUS_OK) goto fail;
 	return true;

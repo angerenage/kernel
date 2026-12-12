@@ -112,6 +112,7 @@ syscall_status_t serial_stream_create(cap_id_t serial_cap, cap_id_t* out_stream_
 				SERIAL_STREAM_OBJECT_ID,
 				self.pid,
 				CAP_CALL | CAP_WRITE | CAP_REVOKE | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&stream_cap);
 	}
 	if (status == SYSCALL_STATUS_OK) {

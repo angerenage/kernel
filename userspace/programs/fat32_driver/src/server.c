@@ -259,7 +259,12 @@ static bool publish_node(struct fat32_server* server, const struct cap_request* 
 		free(node);
 		return reply_transport(call, SYSCALL_STATUS_FAILED);
 	}
-	status = cap_derive(server->root_cap, call->caller, node_object_id(node), CAP_CALL | rights, &response.capability);
+	status = cap_publish(server->endpoint,
+			node_object_id(node),
+			call->caller,
+			CAP_CALL | rights,
+			server->root_cap,
+			&response.capability);
 	if (status != SYSCALL_STATUS_OK) {
 		free(node);
 		return reply_transport(call, status);
@@ -807,9 +812,12 @@ static bool advertise(struct fat32_server* server, cap_id_t device_cap) {
 	if (channel_create(&server->endpoint, &server->activity_cap) != SYSCALL_STATUS_OK) return false;
 	cap_rights_t client_rights = CAP_CALL | CAP_READ | CAP_DELEGATE;
 	if ((server->volume->device.flags & BLOCK_DEVICE_WRITABLE) != 0u) client_rights |= CAP_WRITE;
-	if (cap_publish(
-				server->endpoint, FAT32_ROOT_OBJECT_ID, server->pid, client_rights | CAP_MANAGE, &server->root_cap) !=
-			SYSCALL_STATUS_OK)
+	if (cap_publish(server->endpoint,
+				FAT32_ROOT_OBJECT_ID,
+				server->pid,
+				client_rights | CAP_MANAGE | CAP_DERIVE,
+				CAP_ID_INVALID,
+				&server->root_cap) != SYSCALL_STATUS_OK)
 		return false;
 	const struct registry_service_selector selector = {
 		.namespace_path = FILESYSTEM_NAMESPACE,

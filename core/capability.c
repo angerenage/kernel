@@ -29,6 +29,7 @@ static struct spinlock capability_topology_lock =
 		SPINLOCK_INIT_CLASS("capability_topology", SPINLOCK_ORDER_CAPABILITY, SPINLOCK_FLAG_IRQSAVE);
 
 static struct cap_object* capability_object_locked(cap_object_id_t id, struct cap_object* unpublished_object);
+static enum cap_result cap_is_authorized_locked(process_id_t caller, struct capability* cap, bool full_revocation);
 
 static bool cap_object_is_published_locked(const struct cap_object* object) {
 	return object != NULL && object->cap_object_id != CAP_OBJECT_ID_INVALID &&
@@ -136,9 +137,10 @@ static void cap_object_dispatch_events(struct cap_event_batch* batch) {
 	}
 }
 
-static struct capability* capability_subtree_next_locked(struct capability* root, struct capability* current) {
+static struct capability* capability_subtree_next_locked(
+		struct capability* root, struct capability* current, bool descend) {
 	if (root == NULL || current == NULL) return NULL;
-	if (current->first_child != NULL) return current->first_child;
+	if (descend && current->first_child != NULL) return current->first_child;
 
 	while (current != root) {
 		if (current->next_sibling != NULL) return current->next_sibling;
@@ -153,23 +155,25 @@ static void capability_set_subtree_removed_locked(struct capability* root, bool 
 
 	while (current != NULL) {
 		__atomic_store_n(&current->removed, removed, __ATOMIC_RELEASE);
-		current = capability_subtree_next_locked(root, current);
+		current = capability_subtree_next_locked(root, current, true);
 	}
 }
-
-static struct cap_object* capability_object_locked(cap_object_id_t id, struct cap_object* unpublished_object);
 
 static void capability_remove_subtree_rights_locked(
 		struct capability* root, cap_rights_t rights, struct cap_event_batch* batch) {
 	struct capability* current = root;
 
 	while (current != NULL) {
+		if (current != root && current->lifetime_only) {
+			current = capability_subtree_next_locked(root, current, false);
+			continue;
+		}
 		cap_rights_t previous = __atomic_fetch_and(&current->rights, ~rights, __ATOMIC_ACQ_REL);
 		if ((previous & rights) != 0u) {
 			struct cap_object* object = capability_object_locked(current->cap_object_id, NULL);
 			capability_schedule_grant_change_locked(current, object, batch);
 		}
-		current = capability_subtree_next_locked(root, current);
+		current = capability_subtree_next_locked(root, current, true);
 	}
 }
 
@@ -275,6 +279,7 @@ static bool capability_drop_locked(struct capability* capability, struct cap_eve
 			child = children;
 			children = children->next_sibling;
 			child->parent = NULL;
+			child->lifetime_only = false;
 			child->next_sibling = NULL;
 		}
 	}
@@ -282,6 +287,8 @@ static bool capability_drop_locked(struct capability* capability, struct cap_eve
 		child = children;
 		for (;;) {
 			child->parent = parent;
+			/* Splicing must not turn a lifetime dependency into a delegation. */
+			child->lifetime_only = child->lifetime_only || capability->lifetime_only;
 			if (child->next_sibling == NULL) break;
 			child = child->next_sibling;
 		}
@@ -682,6 +689,7 @@ static struct capability* capability_create_locked(
 	capability->target = target;
 	capability->rights = rights;
 	capability->parent = parent;
+	capability->lifetime_only = parent != NULL && parent->cap_object_id != cap_object_id;
 	capability->first_child = NULL;
 	capability->next_sibling = NULL;
 	capability->grant_change_next = NULL;
@@ -770,8 +778,8 @@ static cap_id_t capability_publish_locked(
 
 	capability->parent = parent;
 	object = id_table_lookup(&cap_object_table, (id_table_id_t)capability->cap_object_id);
-	if (object == NULL || (parent != NULL && (!capability_is_published_locked(parent) ||
-													 (capability->rights & ~cap_rights(parent)) != 0u))) {
+	if (object == NULL || (parent != NULL && !capability_is_published_locked(parent)) ||
+			(parent != NULL && !capability->lifetime_only && (capability->rights & ~cap_rights(parent)) != 0u)) {
 		goto out;
 	}
 
@@ -817,6 +825,38 @@ cap_id_t cap_create(
 	return result_id;
 }
 
+cap_id_t cap_publish_create(process_id_t caller, struct capability* base, cap_object_id_t object_id,
+		struct channel* endpoint, uint64_t provider_object_id, process_id_t target, cap_rights_t rights) {
+	struct irq_state topology_state;
+	struct capability* capability;
+	struct cap_object* object;
+	struct process* target_process = NULL;
+	cap_id_t result_id = CAP_ID_INVALID;
+
+	if ((base != NULL && object_id == base->cap_object_id) || target == PROCESS_PID_INVALID || endpoint == NULL)
+		return CAP_ID_INVALID;
+	object = cap_object_acquire(object_id);
+	if (object == NULL) return CAP_ID_INVALID;
+	capability = capability_create_locked(object_id, target, rights, base);
+	if (capability == NULL) {
+		cap_object_release(object);
+		return CAP_ID_INVALID;
+	}
+
+	topology_state = spinlock_lock_irqsave(&capability_topology_lock);
+	if (cap_object_is_published_locked(object) && object->endpoint == endpoint &&
+			object->object_id == provider_object_id && endpoint->owner_pid == caller &&
+			(base == NULL || (cap_is_authorized_locked(caller, base, false) == CAP_OK &&
+									 (cap_rights(base) & CAP_DERIVE) != 0u))) {
+		result_id = capability_publish_locked(capability, base, &target_process);
+	}
+	spinlock_unlock_irqrestore(&capability_topology_lock, topology_state);
+	process_release(target_process);
+	if (result_id == CAP_ID_INVALID) cap_release(capability);
+	cap_object_release(object);
+	return result_id;
+}
+
 cap_id_t cap_delegate_create(struct capability* source, process_id_t target, cap_rights_t rights, bool peer) {
 	struct irq_state topology_state;
 	struct capability* capability;
@@ -846,6 +886,7 @@ cap_id_t cap_delegate_create(struct capability* source, process_id_t target, cap
 	}
 
 	parent = peer ? source->parent : source;
+	capability->lifetime_only = peer && parent != NULL && source->lifetime_only;
 	result_id = capability_publish_locked(capability, parent, &target_process);
 
 out:
@@ -957,51 +998,9 @@ bool cap_object_alive(struct capability* cap) {
 	return true;
 }
 
-enum cap_result cap_is_authorized(process_id_t caller, struct capability* cap) {
-	struct irq_state topology_state;
+static enum cap_result cap_is_authorized_locked(process_id_t caller, struct capability* cap, bool full_revocation) {
 	struct cap_object* object;
-	struct capability* parent;
-	enum cap_result result = CAP_NOT_AUTHORIZED;
-
-	if (cap == NULL || caller == PROCESS_PID_INVALID) return CAP_INVALID_ARGUMENTS;
-
-	topology_state = spinlock_lock_irqsave(&capability_topology_lock);
-	if (cap_is_removed(cap)) {
-		result = CAP_NOT_FOUND;
-		goto out;
-	}
-	if (cap->target == caller) {
-		result = CAP_OK;
-		goto out;
-	}
-
-	object = id_table_lookup(&cap_object_table, (id_table_id_t)cap->cap_object_id);
-	if (object == NULL) {
-		result = CAP_OBJECT_DESTROYED;
-		goto out;
-	}
-	if (object->endpoint != NULL && object->endpoint->owner_pid == caller) {
-		result = CAP_OK;
-		goto out;
-	}
-
-	parent = cap->parent;
-	while (parent != NULL) {
-		if (parent->target == caller) {
-			result = CAP_OK;
-			goto out;
-		}
-		parent = parent->parent;
-	}
-
-out:
-	spinlock_unlock_irqrestore(&capability_topology_lock, topology_state);
-	return result;
-}
-
-static enum cap_result cap_is_authorized_locked(process_id_t caller, struct capability* cap) {
-	struct cap_object* object;
-	struct capability* parent;
+	struct capability* current;
 
 	if (cap == NULL || caller == PROCESS_PID_INVALID) return CAP_INVALID_ARGUMENTS;
 	if (!capability_is_published_locked(cap)) return CAP_NOT_FOUND;
@@ -1009,10 +1008,25 @@ static enum cap_result cap_is_authorized_locked(process_id_t caller, struct capa
 	object = id_table_lookup(&cap_object_table, (id_table_id_t)cap->cap_object_id);
 	if (object == NULL) return CAP_OBJECT_DESTROYED;
 	if (object->endpoint != NULL && object->endpoint->owner_pid == caller) return CAP_OK;
-	for (parent = cap->parent; parent != NULL; parent = parent->parent) {
-		if (parent->target == caller) return CAP_OK;
+	for (current = cap; current->parent != NULL; current = current->parent) {
+		if (!full_revocation && current->lifetime_only) break;
+		if (current->parent->target == caller) return CAP_OK;
 	}
 	return CAP_NOT_AUTHORIZED;
+}
+
+enum cap_result cap_is_authorized(process_id_t caller, struct capability* cap) {
+	struct irq_state state = spinlock_lock_irqsave(&capability_topology_lock);
+	enum cap_result result = cap_is_authorized_locked(caller, cap, false);
+	spinlock_unlock_irqrestore(&capability_topology_lock, state);
+	return result;
+}
+
+enum cap_result cap_is_authorized_for_revocation(process_id_t caller, struct capability* cap) {
+	struct irq_state state = spinlock_lock_irqsave(&capability_topology_lock);
+	enum cap_result result = cap_is_authorized_locked(caller, cap, true);
+	spinlock_unlock_irqrestore(&capability_topology_lock, state);
+	return result;
 }
 
 enum cap_result cap_object_acquire_for_use(process_id_t caller, cap_id_t capability_id, cap_rights_t required_rights,
@@ -1033,7 +1047,7 @@ enum cap_result cap_object_acquire_for_use(process_id_t caller, cap_id_t capabil
 		result = CAP_NOT_FOUND;
 		goto out;
 	}
-	result = cap_is_authorized_locked(caller, capability);
+	result = cap_is_authorized_locked(caller, capability, false);
 	if (result != CAP_OK) goto out;
 	rights = cap_rights(capability);
 	if ((rights & required_rights) != required_rights) {
@@ -1063,7 +1077,7 @@ enum cap_result cap_object_begin_call(
 	*out_object = NULL;
 	if (out_rights != NULL) *out_rights = 0u;
 	state = spinlock_lock_irqsave(&capability_topology_lock);
-	result = cap_is_authorized_locked(caller, capability);
+	result = cap_is_authorized_locked(caller, capability, false);
 	if (result != CAP_OK) goto out;
 	if ((cap_rights(capability) & CAP_CALL) == 0u) {
 		result = CAP_NOT_AUTHORIZED;

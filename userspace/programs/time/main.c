@@ -144,6 +144,7 @@ int main(int argc, char** argv, size_t capc, const cap_id_t* capv) {
 					TIME_OBJECT_ID,
 					self.pid,
 					TIME_CLIENT_RIGHTS | CAP_DELEGATE,
+					CAP_ID_INVALID,
 					&service.capability) != SYSCALL_STATUS_OK ||
 			registry_advertise(&selector, 0u, service.capability, TIME_CLIENT_RIGHTS).status != REGISTRY_STATUS_OK)
 		return 1;

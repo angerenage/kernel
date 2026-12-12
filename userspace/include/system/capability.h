@@ -13,18 +13,16 @@
 syscall_result_t cap_call_syscall(
 		cap_id_t cap, const void* request, size_t request_size, void* response, size_t response_capacity);
 
-/* Publish a userspace capability object under an endpoint channel. The caller must own the endpoint. */
-syscall_status_t cap_publish(
-		channel_id_t endpoint_id, uint64_t object_id, process_id_t target, cap_rights_t rights, cap_id_t* out);
+/* Publish an object on an owned endpoint.
+ * Parent is CAP_ID_INVALID for a root, otherwise an authorized CAP_DERIVE grant on a different object. */
+syscall_status_t cap_publish(channel_id_t endpoint_id, uint64_t object_id, process_id_t target, cap_rights_t rights,
+		cap_id_t parent, cap_id_t* out);
 
 /* Delegate an existing capability to another process with a subset of rights. */
 syscall_status_t cap_delegate(cap_id_t source, process_id_t target, cap_rights_t rights, cap_id_t* out);
 
 /* Delegate as a sibling of source. The source must hold CAP_DELEGATE_PEER. */
 syscall_status_t cap_delegate_peer(cap_id_t source, process_id_t target, cap_rights_t rights, cap_id_t* out);
-
-/* Derive a new capability on a different object within the same endpoint. */
-syscall_status_t cap_derive(cap_id_t base, process_id_t target, uint64_t object_id, cap_rights_t rights, cap_id_t* out);
 
 /* Revoke rights or the whole capability. A direct delegator may fully retract its child with rights == 0. */
 syscall_status_t cap_revoke(cap_id_t cap, cap_rights_t rights);

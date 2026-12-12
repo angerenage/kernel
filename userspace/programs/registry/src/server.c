@@ -215,6 +215,7 @@ int registry_server_run(process_id_t expected_init_pid, cap_id_t ready_cap) {
 				REGISTRY_SERVICE_OBJECT_ID,
 				expected_init_pid,
 				CAP_CALL | CAP_DELEGATE | CAP_DELEGATE_PEER,
+				CAP_ID_INVALID,
 				&registry_cap);
 	if (status == SYSCALL_STATUS_OK)
 		status = signal_send(ready_cap, registry_cap, 0u, 0u, 0u, SIGNAL_SEND_FLAG_NONE, &ready_response);

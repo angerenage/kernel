@@ -301,7 +301,12 @@ static bool reply_open_directory(const struct cap_request* call, const char* pat
 		release_directory(directory);
 		return reply_transport(call, SYSCALL_STATUS_FAILED);
 	}
-	status = cap_publish(vfs_endpoint, directory_object_id(directory), call->caller, CAP_CALL | rights, &published_cap);
+	status = cap_publish(vfs_endpoint,
+			directory_object_id(directory),
+			call->caller,
+			CAP_CALL | rights,
+			CAP_ID_INVALID,
+			&published_cap);
 	if (status != SYSCALL_STATUS_OK) {
 		release_directory(directory);
 		return reply_transport(call, status);
@@ -1222,8 +1227,12 @@ static bool advertise_vfs(void) {
 	vfs_pid = self.pid;
 	status = channel_create(&vfs_endpoint, &vfs_activity);
 	if (status != SYSCALL_STATUS_OK) return false;
-	status = cap_publish(
-			vfs_endpoint, VFS_SERVICE_OBJECT_ID, vfs_pid, VFS_SERVICE_CLIENT_RIGHTS | CAP_DELEGATE, &vfs_service_cap);
+	status = cap_publish(vfs_endpoint,
+			VFS_SERVICE_OBJECT_ID,
+			vfs_pid,
+			VFS_SERVICE_CLIENT_RIGHTS | CAP_DELEGATE,
+			CAP_ID_INVALID,
+			&vfs_service_cap);
 	if (status != SYSCALL_STATUS_OK) return false;
 	result = registry_advertise(&selector, VFS_PROTOCOL_VERSION_MINOR, vfs_service_cap, VFS_SERVICE_CLIENT_RIGHTS);
 	return result.status == REGISTRY_STATUS_OK && result.transport_status == SYSCALL_STATUS_OK;

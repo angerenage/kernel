@@ -721,18 +721,21 @@ bool dm_supervisor_init(struct device_server* server, cap_id_t self_cap) {
 				DM_SUPERVISOR_CONTROL_OBJECT_ID,
 				server->pid,
 				CAP_CALL,
+				CAP_ID_INVALID,
 				&server->supervisor.control_cap) != SYSCALL_STATUS_OK)
 		goto fail;
 	if (cap_publish(server->endpoint,
 				DM_SUPERVISOR_STDOUT_OBJECT_ID,
 				server->pid,
 				CAP_CALL | CAP_WRITE | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&server->supervisor.stdout_cap) != SYSCALL_STATUS_OK)
 		goto fail;
 	if (cap_publish(server->endpoint,
 				DM_SUPERVISOR_STDERR_OBJECT_ID,
 				server->pid,
 				CAP_CALL | CAP_WRITE | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&server->supervisor.stderr_cap) != SYSCALL_STATUS_OK)
 		goto fail;
 	return true;

@@ -99,7 +99,8 @@ static bool handle_load(const struct cap_request* call, const void* data) {
 		loader_discard_program(program);
 		return reply_request(call->call_id, NULL, 0u, SYSCALL_STATUS_FAILED);
 	}
-	status = cap_publish(loader_endpoint, object_id, call->caller, LOADER_V1_LOAD_CAP_RIGHTS, &load_cap);
+	status =
+			cap_publish(loader_endpoint, object_id, call->caller, LOADER_V1_LOAD_CAP_RIGHTS, CAP_ID_INVALID, &load_cap);
 	if (status != SYSCALL_STATUS_OK) {
 		loader_discard_program(program);
 		return reply_request(call->call_id, NULL, 0u, status);
@@ -262,6 +263,7 @@ static bool advertise_loader(void) {
 			LOADER_SERVICE_OBJECT_ID,
 			self.pid,
 			CAP_CALL | CAP_DELEGATE | CAP_DELEGATE_PEER,
+			CAP_ID_INVALID,
 			&service_cap);
 	if (status != SYSCALL_STATUS_OK) goto cleanup;
 	result = registry_advertise(&selector, LOADER_PROTOCOL_VERSION_MINOR, service_cap, LOADER_V1_SERVICE_CAP_RIGHTS);

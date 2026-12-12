@@ -36,7 +36,7 @@ A protocol can be adopted and then gradually replaced without changing the funda
 
 ## Derive resources without requiring a relay
 
-The capability mechanism can represent a more specialized resource while retaining the endpoint of its original provider. A capability can therefore have a new object identity and a suitable set of rights. The provider remains the recipient of calls and can distinguish the objects it represents.
+The capability mechanism can represent a more specialized resource or a resource supplied by another provider. A provider can publish a grant for one of its objects with an authorized parent grant on a different object. The new grant has its own rights and routing identity. Full revocation follows the parent link, but use authorization and rights reduction do not cross it. Delegation remains the transfer of authority on the same object.
 
 **This is not automatic.** The kernel provides the necessary mechanisms, but the protocol and provider must support the creation of a restricted view. If the protocol defines no operation for obtaining such a view, another service cannot simply invent one. It must provide an intermediate object and relay the calls itself, or evolve the protocol.
 

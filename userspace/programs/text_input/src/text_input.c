@@ -720,6 +720,7 @@ bool text_input_initialize(struct text_input* input, const char* layout_path) {
 				TEXT_INPUT_OBJECT_ID,
 				input->pid,
 				CAP_CALL | CAP_READ | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&input->service_cap);
 	if (status == SYSCALL_STATUS_OK && !text_input_server_start(input)) status = SYSCALL_STATUS_FAILED;
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);

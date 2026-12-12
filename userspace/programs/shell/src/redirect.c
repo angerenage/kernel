@@ -286,6 +286,7 @@ static bool publish_prepared(struct redirect_slot* slot, cap_rights_t rights, ca
 				index + 1u,
 				server.owner,
 				rights | CAP_CALL | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&server.slots[index].stream) != SYSCALL_STATUS_OK)
 		return false;
 	*out_cap = server.slots[index].stream;

@@ -14,8 +14,8 @@ syscall_result_t cap_call_syscall(
 			0u);
 }
 
-syscall_status_t cap_publish(
-		channel_id_t endpoint_id, uint64_t object_id, process_id_t target, cap_rights_t rights, cap_id_t* out) {
+syscall_status_t cap_publish(channel_id_t endpoint_id, uint64_t object_id, process_id_t target, cap_rights_t rights,
+		cap_id_t parent, cap_id_t* out) {
 	cap_id_t cap_id = CAP_ID_INVALID;
 	if (out != NULL) *out = CAP_ID_INVALID;
 	syscall_result_t result = syscall(SYSCALL_CAP_CREATE,
@@ -23,8 +23,8 @@ syscall_status_t cap_publish(
 			(uintptr_t)target,
 			(uintptr_t)object_id,
 			(uintptr_t)rights,
-			(uintptr_t)&cap_id,
-			0u);
+			(uintptr_t)parent,
+			(uintptr_t)&cap_id);
 
 #ifdef RUNTIME_DIAGNOSTICS
 	if (result.status == SYSCALL_STATUS_BAD_ARGUMENT) {
@@ -40,6 +40,9 @@ syscall_status_t cap_publish(
 			break;
 		case 3u:
 			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(rights);
+			break;
+		case 4u:
+			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(parent);
 			break;
 		default:
 			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER_INDEX(SYSCALL_CAP_CREATE, result.value);
@@ -102,47 +105,6 @@ syscall_status_t cap_delegate(cap_id_t source, process_id_t target, cap_rights_t
 
 syscall_status_t cap_delegate_peer(cap_id_t source, process_id_t target, cap_rights_t rights, cap_id_t* out) {
 	return cap_delegate_with_flags(source, target, rights, CAP_DELEGATE_FLAG_PEER, out);
-}
-
-syscall_status_t cap_derive(
-		cap_id_t base, process_id_t target, uint64_t object_id, cap_rights_t rights, cap_id_t* out) {
-	cap_id_t cap_id = CAP_ID_INVALID;
-	if (out != NULL) *out = CAP_ID_INVALID;
-	syscall_result_t result = syscall(SYSCALL_CAP_DERIVE,
-			(uintptr_t)base,
-			(uintptr_t)target,
-			(uintptr_t)object_id,
-			(uintptr_t)rights,
-			(uintptr_t)&cap_id,
-			0u);
-
-#ifdef RUNTIME_DIAGNOSTICS
-	if (result.status == SYSCALL_STATUS_BAD_ARGUMENT) {
-		switch (result.value) {
-		case 0u:
-			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(base);
-			break;
-		case 1u:
-			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(target);
-			break;
-		case 2u:
-			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(object_id);
-			break;
-		case 3u:
-			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(rights);
-			break;
-		default:
-			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER_INDEX(SYSCALL_CAP_DERIVE, result.value);
-			break;
-		}
-	}
-	else {
-		RUNTIME_DIAGNOSTIC_SYSCALL_RESULT(SYSCALL_CAP_DERIVE, result);
-	}
-#endif
-
-	if (result.status == SYSCALL_STATUS_OK && out != NULL) *out = cap_id;
-	return result.status;
 }
 
 syscall_status_t cap_revoke(cap_id_t cap, cap_rights_t rights) {

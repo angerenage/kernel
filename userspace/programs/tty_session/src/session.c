@@ -739,6 +739,7 @@ static bool advertise_session(struct tty_session* session, process_id_t pid) {
 				TTY_SESSION_SERVICE_OBJECT_ID,
 				pid,
 				TTY_SESSION_CONTROL_RIGHTS,
+				CAP_ID_INVALID,
 				&session->service_cap) != SYSCALL_STATUS_OK)
 		return false;
 	result = registry_advertise_with_rights(&selector,

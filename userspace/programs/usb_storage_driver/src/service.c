@@ -231,6 +231,7 @@ static bool dispatch_open(
 				session->object_id,
 				call->caller,
 				call->rights & (service->device->writable ? BLOCK_DRIVER_RIGHTS : BLOCK_READER_RIGHTS),
+				CAP_ID_INVALID,
 				&response.session_cap) != SYSCALL_STATUS_OK) {
 		release_session(session);
 		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
@@ -271,6 +272,7 @@ static bool dispatch_slice(struct msc_block_service* service, uint64_t offset, u
 				slice->object_id,
 				call->caller,
 				(call->rights & BLOCK_DRIVER_RIGHTS) | CAP_DELEGATE,
+				CAP_ID_INVALID,
 				&response.root_cap) != SYSCALL_STATUS_OK) {
 		*slice = (struct msc_block_slice){0};
 		return reply(call, NULL, 0u, SYSCALL_STATUS_FAILED);
@@ -556,6 +558,7 @@ bool usb_msc_block_service_run(cap_id_t device_cap, struct usb_msc_device* devic
 						   MSC_BLOCK_ROOT_OBJECT,
 						   service.pid,
 						   MSC_BLOCK_PROVIDER_RIGHTS,
+						   CAP_ID_INVALID,
 						   &service.root_cap) == SYSCALL_STATUS_OK &&
 	               create_child(device_cap, service.root_cap, device);
 	if (success) {
