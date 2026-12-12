@@ -56,6 +56,19 @@ base_test_lib = static_library(
 	install: false,
 )
 
+base_format_test_lib = static_library(
+	'base_format_test_lib',
+	files(
+		'../base/libc/stdio/format.c',
+		'../base/libc/stdio/snprintf.c',
+	),
+	include_directories: test_inc,
+	native: true,
+	c_args: test_common_c_args,
+	link_args: test_common_link_args,
+	install: false,
+)
+
 hal_mock_sources = files(
 	'mocks/base/heap.c',
 	'mocks/base/heap_hooks.c',
@@ -199,6 +212,7 @@ test_suites = hosted_test_suites + [
 			'mocks/base/display.c',
 		),
 		'link_with': base_test_lib,
+		'link_whole': [base_format_test_lib],
 		'suites': ['unit', 'base'],
 	},
 	{
@@ -906,6 +920,7 @@ foreach t : test_suites
 		include_directories: [test_inc] + t.get('include_directories', []),
 		dependencies: [criterion, threads],
 		link_with: test_link_with,
+		link_whole: t.get('link_whole', []),
 		c_args: test_common_c_args + t.get('c_args', []),
 		link_args: test_common_link_args,
 		install: false,

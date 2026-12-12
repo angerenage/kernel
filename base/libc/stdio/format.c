@@ -1,5 +1,6 @@
 #include "format.h"
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -13,6 +14,25 @@ struct format_ctx {
 	size_t index;
 	int count;
 	bool bounded;
+};
+
+struct format_flags {
+	bool left_adjust;
+	bool force_sign;
+	bool space_sign;
+	bool alternate;
+	bool zero_pad;
+};
+
+enum format_length {
+	FORMAT_LENGTH_DEFAULT,
+	FORMAT_LENGTH_HH,
+	FORMAT_LENGTH_H,
+	FORMAT_LENGTH_L,
+	FORMAT_LENGTH_LL,
+	FORMAT_LENGTH_J,
+	FORMAT_LENGTH_Z,
+	FORMAT_LENGTH_T,
 };
 
 static void emit_char(struct format_ctx* ctx, char ch) {
@@ -30,34 +50,46 @@ static void emit_char(struct format_ctx* ctx, char ch) {
 	ctx->count++;
 }
 
-static void emit_string(struct format_ctx* ctx, const char* str, int precision) {
-	int emitted = 0;
-
-	if (!str) {
-		str = "(null)";
-	}
-
-	while (*str && (precision < 0 || emitted < precision)) {
-		emit_char(ctx, *str++);
-		emitted++;
-	}
-}
-
 static void emit_padding(struct format_ctx* ctx, int count, char pad) {
 	while (count-- > 0) {
 		emit_char(ctx, pad);
 	}
 }
 
-static void emit_unsigned_number(
-		struct format_ctx* ctx, unsigned long long value, unsigned base, bool uppercase, int width, char pad) {
+static void emit_string(struct format_ctx* ctx, const char* str, int precision, int width, bool left_adjust) {
+	int length = 0;
+	int padding;
+
+	if (str == NULL) str = "(null)";
+	while (str[length] != '\0' && (precision < 0 || length < precision)) length++;
+	padding = width - length;
+	if (!left_adjust && padding > 0) emit_padding(ctx, padding, ' ');
+	for (int index = 0; index < length; index++) emit_char(ctx, str[index]);
+	if (left_adjust && padding > 0) emit_padding(ctx, padding, ' ');
+}
+
+static void emit_character(struct format_ctx* ctx, char character, int width, bool left_adjust) {
+	int padding = width - 1;
+
+	if (!left_adjust && padding > 0) emit_padding(ctx, padding, ' ');
+	emit_char(ctx, character);
+	if (left_adjust && padding > 0) emit_padding(ctx, padding, ' ');
+}
+
+static void emit_unsigned_number(struct format_ctx* ctx, unsigned long long value, unsigned base, bool uppercase,
+		int width, int precision, const struct format_flags* flags, char sign, bool force_pointer_prefix) {
 	char buffer[32];
 	size_t idx = 0;
+	char prefix[2];
+	size_t prefix_size = 0u;
+	size_t zeroes = 0u;
+	int padding;
+	bool value_is_zero = value == 0u;
 
-	if (value == 0) {
+	if (value == 0u && precision != 0) {
 		buffer[idx++] = '0';
 	}
-	else {
+	else if (value != 0u) {
 		while (value > 0) {
 			unsigned digit = value % base;
 			value /= base;
@@ -69,58 +101,41 @@ static void emit_unsigned_number(
 			}
 		}
 	}
-
-	int padding = width - (int)idx;
-	if (padding > 0) {
-		emit_padding(ctx, padding, pad);
+	if (force_pointer_prefix) {
+		prefix[prefix_size++] = '0';
+		prefix[prefix_size++] = 'x';
 	}
-
+	else if (flags->alternate && base == 16u && !value_is_zero) {
+		prefix[prefix_size++] = '0';
+		prefix[prefix_size++] = uppercase ? 'X' : 'x';
+	}
+	else if (flags->alternate && base == 8u &&
+			 ((value_is_zero && idx == 0u) || (!value_is_zero && precision <= (int)idx))) {
+		prefix[prefix_size++] = '0';
+	}
+	if (precision > (int)idx) zeroes = (size_t)(precision - (int)idx);
+	padding = width - (int)(idx + zeroes + prefix_size + (sign != '\0' ? 1u : 0u));
+	if (!flags->left_adjust && !(flags->zero_pad && precision < 0) && padding > 0) emit_padding(ctx, padding, ' ');
+	if (sign != '\0') emit_char(ctx, sign);
+	for (size_t index = 0u; index < prefix_size; index++) emit_char(ctx, prefix[index]);
+	if (!flags->left_adjust && flags->zero_pad && precision < 0 && padding > 0) emit_padding(ctx, padding, '0');
+	emit_padding(ctx, (int)zeroes, '0');
 	while (idx > 0) {
 		emit_char(ctx, buffer[--idx]);
 	}
+	if (flags->left_adjust && padding > 0) emit_padding(ctx, padding, ' ');
 }
 
-static void emit_signed_number(struct format_ctx* ctx, long long value, int width, bool zero_pad) {
-	char pad = zero_pad ? '0' : ' ';
-	bool negative = value < 0;
-	unsigned long long magnitude = negative ? 0ull - (unsigned long long)value : (unsigned long long)value;
-	char buffer[32];
-	size_t idx = 0;
-
-	if (magnitude == 0) {
-		buffer[idx++] = '0';
-	}
-	else {
-		while (magnitude > 0) {
-			unsigned digit = magnitude % 10u;
-			magnitude /= 10u;
-			buffer[idx++] = (char)('0' + digit);
-		}
-	}
-
-	int total_digits = (int)idx + (negative ? 1 : 0);
-	int padding = width - total_digits;
-
-	if (negative && pad == '0') {
-		emit_char(ctx, '-');
-		negative = false;
-	}
-
-	if (padding > 0) {
-		emit_padding(ctx, padding, pad);
-	}
-
-	if (negative) {
-		emit_char(ctx, '-');
-	}
-
-	while (idx > 0) {
-		emit_char(ctx, buffer[--idx]);
-	}
+static void emit_signed_number(
+		struct format_ctx* ctx, long long value, int width, int precision, const struct format_flags* flags) {
+	char sign = value < 0 ? '-' : flags->force_sign ? '+' : flags->space_sign ? ' ' : '\0';
+	unsigned long long magnitude = value < 0 ? 0ull - (unsigned long long)value : (unsigned long long)value;
+	emit_unsigned_number(ctx, magnitude, 10u, false, width, precision, flags, sign, false);
 }
 
 #ifdef BASE_FORMAT_FLOAT
-static void emit_general_float(struct format_ctx* ctx, double value, int width, int precision, bool zero_pad) {
+static void emit_general_float(struct format_ctx* ctx, double value, int width, int precision, bool zero_pad,
+		bool left_adjust, bool uppercase) {
 	char output[384];
 	char digits[17];
 	size_t size = 0u;
@@ -128,15 +143,15 @@ static void emit_general_float(struct format_ctx* ctx, double value, int width, 
 
 	if (negative) value = -value;
 	if (__builtin_isnan(value)) {
-		output[size++] = 'n';
-		output[size++] = 'a';
-		output[size++] = 'n';
+		output[size++] = uppercase ? 'N' : 'n';
+		output[size++] = uppercase ? 'A' : 'a';
+		output[size++] = uppercase ? 'N' : 'n';
 	}
 	else if (__builtin_isinf(value)) {
 		if (negative) output[size++] = '-';
-		output[size++] = 'i';
-		output[size++] = 'n';
-		output[size++] = 'f';
+		output[size++] = uppercase ? 'I' : 'i';
+		output[size++] = uppercase ? 'N' : 'n';
+		output[size++] = uppercase ? 'F' : 'f';
 	}
 	else if (value == 0.0) {
 		if (negative) output[size++] = '-';
@@ -178,7 +193,7 @@ static void emit_general_float(struct format_ctx* ctx, double value, int width, 
 				output[size++] = '.';
 				for (int index = 1; index < significant; index++) output[size++] = digits[index];
 			}
-			output[size++] = 'e';
+			output[size++] = uppercase ? 'E' : 'e';
 			output[size++] = exponent < 0 ? '-' : '+';
 			unsigned exponent_value = exponent < 0 ? (unsigned)-exponent : (unsigned)exponent;
 			char exponent_digits[3];
@@ -206,34 +221,53 @@ static void emit_general_float(struct format_ctx* ctx, double value, int width, 
 	}
 
 	int padding = width - (int)size;
-	if (padding > 0 && zero_pad && size != 0u && output[0] == '-') {
+	if (padding > 0 && zero_pad && !left_adjust && size != 0u && output[0] == '-') {
 		emit_char(ctx, '-');
 		emit_padding(ctx, padding, '0');
 		for (size_t index = 1u; index < size; index++) emit_char(ctx, output[index]);
 		return;
 	}
-	if (padding > 0) emit_padding(ctx, padding, zero_pad ? '0' : ' ');
+	if (padding > 0 && !left_adjust) emit_padding(ctx, padding, zero_pad ? '0' : ' ');
 	for (size_t index = 0u; index < size; index++) emit_char(ctx, output[index]);
+	if (padding > 0 && left_adjust) emit_padding(ctx, padding, ' ');
 }
 #endif
 
-static unsigned long long read_unsigned(va_list* args, int length) {
+static unsigned long long read_unsigned(va_list* args, enum format_length length) {
 	switch (length) {
-	case 2:
+	case FORMAT_LENGTH_HH:
+		return (unsigned char)va_arg(*args, unsigned int);
+	case FORMAT_LENGTH_H:
+		return (unsigned short)va_arg(*args, unsigned int);
+	case FORMAT_LENGTH_LL:
 		return va_arg(*args, unsigned long long);
-	case 1:
+	case FORMAT_LENGTH_L:
 		return va_arg(*args, unsigned long);
+	case FORMAT_LENGTH_J:
+		return va_arg(*args, uintmax_t);
+	case FORMAT_LENGTH_Z:
+	case FORMAT_LENGTH_T:
+		return va_arg(*args, size_t);
 	default:
 		return va_arg(*args, unsigned int);
 	}
 }
 
-static long long read_signed(va_list* args, int length) {
+static long long read_signed(va_list* args, enum format_length length) {
 	switch (length) {
-	case 2:
+	case FORMAT_LENGTH_HH:
+		return (signed char)va_arg(*args, int);
+	case FORMAT_LENGTH_H:
+		return (short)va_arg(*args, int);
+	case FORMAT_LENGTH_LL:
 		return va_arg(*args, long long);
-	case 1:
+	case FORMAT_LENGTH_L:
 		return va_arg(*args, long);
+	case FORMAT_LENGTH_J:
+		return va_arg(*args, intmax_t);
+	case FORMAT_LENGTH_Z:
+	case FORMAT_LENGTH_T:
+		return va_arg(*args, ptrdiff_t);
 	default:
 		return va_arg(*args, int);
 	}
@@ -253,19 +287,51 @@ static void format_internal(struct format_ctx* ctx, const char* format, va_list*
 			continue;
 		}
 
-		bool zero_pad = false;
+		struct format_flags flags = {0};
 		int width = 0;
 		int precision = -1;
 
-		if (*format == '0') {
-			zero_pad = true;
-			format++;
+		for (;;) {
+			switch (*format) {
+			case '-':
+				flags.left_adjust = true;
+				format++;
+				continue;
+			case '+':
+				flags.force_sign = true;
+				format++;
+				continue;
+			case ' ':
+				flags.space_sign = true;
+				format++;
+				continue;
+			case '#':
+				flags.alternate = true;
+				format++;
+				continue;
+			case '0':
+				flags.zero_pad = true;
+				format++;
+				continue;
+			default:
+				break;
+			}
+			break;
 		}
-
-		while (*format >= '0' && *format <= '9') {
-			width = width * 10 + (*format - '0');
+		if (*format == '*') {
+			width = va_arg(*args, int);
 			format++;
+			if (width < 0) {
+				flags.left_adjust = true;
+				width = width == INT_MIN ? INT_MAX : -width;
+			}
 		}
+		else
+			while (*format >= '0' && *format <= '9') {
+				width = width * 10 + (*format - '0');
+				format++;
+			}
+		if (flags.left_adjust) flags.zero_pad = false;
 
 		if (*format == '.') {
 			format++;
@@ -283,18 +349,33 @@ static void format_internal(struct format_ctx* ctx, const char* format, va_list*
 			}
 		}
 
-		int length = 0;
-		bool length_size = false;
-		if (*format == 'l') {
+		enum format_length length = FORMAT_LENGTH_DEFAULT;
+		if (*format == 'h') {
 			format++;
-			length = 1;
-			if (*format == 'l') {
-				length = 2;
+			length = FORMAT_LENGTH_H;
+			if (*format == 'h') {
+				length = FORMAT_LENGTH_HH;
 				format++;
 			}
 		}
+		else if (*format == 'l') {
+			format++;
+			length = FORMAT_LENGTH_L;
+			if (*format == 'l') {
+				length = FORMAT_LENGTH_LL;
+				format++;
+			}
+		}
+		else if (*format == 'j') {
+			length = FORMAT_LENGTH_J;
+			format++;
+		}
 		else if (*format == 'z') {
-			length_size = true;
+			length = FORMAT_LENGTH_Z;
+			format++;
+		}
+		else if (*format == 't') {
+			length = FORMAT_LENGTH_T;
 			format++;
 		}
 
@@ -302,63 +383,57 @@ static void format_internal(struct format_ctx* ctx, const char* format, va_list*
 		switch (spec) {
 		case 'c': {
 			char ch = (char)va_arg(*args, int);
-			emit_char(ctx, ch);
+			emit_character(ctx, ch, width, flags.left_adjust);
 			break;
 		}
 		case 's': {
 			const char* str = va_arg(*args, const char*);
-			emit_string(ctx, str, precision);
+			emit_string(ctx, str, precision, width, flags.left_adjust);
 			break;
 		}
 		case 'd':
 		case 'i': {
-			long long value;
-			if (length_size) {
-				ptrdiff_t diff_value = va_arg(*args, ptrdiff_t);
-				value = (long long)diff_value;
-			}
-			else {
-				value = read_signed(args, length);
-			}
-			emit_signed_number(ctx, value, width, zero_pad);
+			emit_signed_number(ctx, read_signed(args, length), width, precision, &flags);
 			break;
 		}
 		case 'u': {
-			unsigned long long value;
-			if (length_size) {
-				size_t size_value = va_arg(*args, size_t);
-				value = (unsigned long long)size_value;
-			}
-			else {
-				value = read_unsigned(args, length);
-			}
-			emit_unsigned_number(ctx, value, 10u, false, width, zero_pad ? '0' : ' ');
+			emit_unsigned_number(ctx, read_unsigned(args, length), 10u, false, width, precision, &flags, '\0', false);
+			break;
+		}
+		case 'o': {
+			emit_unsigned_number(ctx, read_unsigned(args, length), 8u, false, width, precision, &flags, '\0', false);
 			break;
 		}
 		case 'x':
 		case 'X': {
-			unsigned long long value;
-			if (length_size) {
-				size_t size_value = va_arg(*args, size_t);
-				value = (unsigned long long)size_value;
-			}
-			else {
-				value = read_unsigned(args, length);
-			}
-			emit_unsigned_number(ctx, value, 16u, spec == 'X', width, zero_pad ? '0' : ' ');
+			emit_unsigned_number(
+					ctx, read_unsigned(args, length), 16u, spec == 'X', width, precision, &flags, '\0', false);
 			break;
 		}
 		case 'p': {
 			uintptr_t value = (uintptr_t)va_arg(*args, void*);
-			emit_char(ctx, '0');
-			emit_char(ctx, 'x');
-			emit_unsigned_number(ctx, value, 16u, false, width ? width : (int)(sizeof(uintptr_t) * 2), '0');
+			struct format_flags pointer_flags = flags;
+			pointer_flags.zero_pad = true;
+			emit_unsigned_number(ctx,
+					value,
+					16u,
+					false,
+					width == 0 ? (int)(sizeof(uintptr_t) * 2u + 2u) : width,
+					(int)(sizeof(uintptr_t) * 2u),
+					&pointer_flags,
+					'\0',
+					true);
+			break;
+		}
+		case '%': {
+			emit_character(ctx, '%', width, flags.left_adjust);
 			break;
 		}
 #ifdef BASE_FORMAT_FLOAT
 		case 'g':
 		case 'G':
-			emit_general_float(ctx, va_arg(*args, double), width, precision, zero_pad);
+			emit_general_float(
+					ctx, va_arg(*args, double), width, precision, flags.zero_pad, flags.left_adjust, spec == 'G');
 			break;
 #endif
 		default:

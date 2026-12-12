@@ -53,6 +53,14 @@ The current stdio layer is unbuffered. `fflush(NULL)` succeeds because there is 
 
 `vfprintf()` in `userspace/runtime/file_output.c` first measures the complete formatted result, allocates one heap buffer, formats into it, then writes it. Large formatted output therefore needs a same-sized temporary allocation.
 
+## Formatted output
+
+The shared formatter backs `printf`, `fprintf`, `sprintf`, `snprintf`, and their `va_list` forms. It supports character, string, signed and unsigned decimal, octal, hexadecimal, pointer, and literal-percent conversions: `%c`, `%s`, `%d`, `%i`, `%u`, `%o`, `%x`, `%X`, `%p`, and `%%`. The integer and string conversions accept the standard `-`, `+`, space, `#`, and `0` flags where meaningful, literal or `*` field widths, and literal or `*` precision. Integer length modifiers `hh`, `h`, `l`, `ll`, `j`, `z`, and `t` select the corresponding argument type.
+
+`<inttypes.h>` provides the `PRI*` output macros for the exact-width, maximum-width, and pointer-sized integer types. Use them with fixed-width values instead of assuming that `uint64_t` is `unsigned long long`.
+
+When the build enables floating formatting, `%g` and `%G` are also available. The formatter does not currently implement wide-character conversions, `%n`, positional arguments, or the remaining floating conversions. It is locale-independent and always uses ASCII digits and `.` as the decimal separator.
+
 `read()` in `userspace/runtime/unistd.c` supports descriptor 0 only. `write()` supports descriptors 1 and 2 only. These adapters map invalid descriptors to `EBADF`, invalid buffers to `EINVAL`, and I/O failures to `EIO`. They do not expose opened VFS files as integer descriptors.
 
 The VFS routing, raw file operations, and mount lifetime behind `fopen()` are documented in [userspace VFS](../vfs/index.md).

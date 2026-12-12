@@ -1,3 +1,4 @@
+#include <libc/inttypes.h>
 #include <ctype.h>
 #include <limits.h>
 #include <locale.h>
@@ -84,6 +85,66 @@ Test(base_libc, formats_bounded_strings_and_reals) {
 	cr_assert_eq(format_string(small, sizeof(small), "abcdef"), 6);
 	cr_assert_str_eq(small, "abcd");
 	cr_assert_eq(snprintf(NULL, 0u, "%g", 0.0000125), 8);
+}
+
+Test(base_libc, formats_standard_field_layout) {
+	char buffer[96];
+	const char* expected = "go    |+0007|0x00002a|    7|0003|  nam|012";
+	int written = snprintf(
+			buffer, sizeof(buffer), "%-6s|%+05d|%#08x|% 5d|%.4u|%*.*s|%#o", "go", 7, 42u, 7, 3u, 5, 3, "name", 10u);
+
+	cr_assert_eq(written, (int)strlen(expected));
+	cr_assert_str_eq(buffer, expected);
+	cr_assert_eq(snprintf(buffer, sizeof(buffer), "%hhd:%hhu:%jd", 258, 258u, (intmax_t)-9), 6);
+	cr_assert_str_eq(buffer, "2:2:-9");
+	cr_assert_eq(snprintf(buffer,
+						 sizeof(buffer),
+						 "%hd:%hu:%lld:%llu:%zd:%zu:%td:%tu",
+						 (int)-3,
+						 (unsigned)4u,
+						 (long long)-5,
+						 6ull,
+						 (ptrdiff_t)-7,
+						 (size_t)8u,
+						 (ptrdiff_t)-9,
+						 (size_t)10u),
+			20);
+	cr_assert_str_eq(buffer, "-3:4:-5:6:-7:8:-9:10");
+}
+
+Test(base_libc, formats_integer_edges_and_pointers) {
+	char buffer[96];
+
+	cr_assert_eq(snprintf(buffer, sizeof(buffer), "%*.*d|%.0u|%#.0o|%#.0x", -6, 4, 12, 0u, 0u, 0u), 10);
+	cr_assert_str_eq(buffer, "0012  ||0|");
+	cr_assert_eq(snprintf(buffer, sizeof(buffer), "%p", (void*)(uintptr_t)0x2au), 2 + (int)(sizeof(uintptr_t) * 2u));
+	cr_assert_str_eq(buffer, "0x000000000000002a");
+}
+
+Test(base_libc, formats_fixed_width_integers) {
+	char buffer[128];
+	const char* expected = "-12|-345|52|1234567890123456789|7f|2A";
+	int written = snprintf(buffer,
+			sizeof(buffer),
+			"%" PRId8 "|%" PRIi16 "|%" PRIo32 "|%" PRIu64 "|%" PRIxPTR "|%" PRIXMAX,
+			(int8_t)-12,
+			(int16_t)-345,
+			(uint32_t)42u,
+			(uint64_t)1234567890123456789ull,
+			(uintptr_t)0x7fu,
+			(uintmax_t)42u);
+
+	cr_assert_eq(written, (int)strlen(expected));
+	cr_assert_str_eq(buffer, expected);
+}
+
+Test(base_libc, formats_uppercase_general_reals) {
+	char buffer[32];
+
+	cr_assert_eq(snprintf(buffer, sizeof(buffer), "%G", 12500000.0), 8);
+	cr_assert_str_eq(buffer, "1.25E+07");
+	cr_assert_eq(snprintf(buffer, sizeof(buffer), "%G:%G", __builtin_inf(), __builtin_nan("")), 7);
+	cr_assert_str_eq(buffer, "INF:NAN");
 }
 
 Test(base_libc, exposes_the_c_locale) {
