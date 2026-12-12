@@ -9,6 +9,7 @@
 #include <core/capability_call.h>
 #include <core/id_table.h>
 #include <core/process.h>
+#include <core/process_domain.h>
 #include <core/sched.h>
 #include <core/spinlock.h>
 #include <core/thread.h>
@@ -315,13 +316,13 @@ enum process_thread_cancel_result process_cancel_thread(struct process* process,
 	return thread_request_cancel(&thread->thread) ? PROCESS_THREAD_CANCEL_OK : PROCESS_THREAD_CANCEL_FAILED;
 }
 
-enum process_result process_create(struct process** out_process, const char* name) {
+enum process_result process_create(struct process** out_process, const char* name, struct process_domain* domain) {
 	struct process* process;
-	process_id_t pid;
-	enum id_table_result id_result;
+	enum process_result result;
 
 	if (out_process == NULL) return PROCESS_INVALID_ARGUMENTS;
 	*out_process = NULL;
+	if (domain == NULL) return PROCESS_INVALID_ARGUMENTS;
 
 	process = malloc(sizeof(*process));
 	if (process == NULL) return PROCESS_NO_MEMORY;
@@ -349,22 +350,22 @@ enum process_result process_create(struct process** out_process, const char* nam
 		return PROCESS_ADDRESS_SPACE_FAILED;
 	}
 
-	id_result = id_table_alloc(&process_table, process, &pid);
-	if (id_result != ID_TABLE_OK) {
+	process->trace_id = process_allocate_trace_id();
+	result = process_domain_register_process(domain, process, &process_table);
+	if (result != PROCESS_OK) {
 		address_space_destroy_process(&process->address_space);
+		process_channel_state_deinit(&process->channel_state);
 		free((void*)process->name);
 		free(process);
-		return id_result == ID_TABLE_NO_MEMORY ? PROCESS_NO_MEMORY : PROCESS_PID_EXHAUSTED;
+		return result;
 	}
-	process->pid = pid;
-	process->trace_id = process_allocate_trace_id();
 	kernel_trace_register_process(process->trace_id, process->pid, process->name);
 
 	*out_process = process;
 	return PROCESS_OK;
 }
 
-bool process_terminate(struct process* process, uintptr_t exit_code) {
+static bool process_terminate_internal(struct process* process, uintptr_t exit_code, bool exit_current) {
 	enum { CANCEL_BATCH_SIZE = 16u };
 	struct irq_state state;
 	struct irq_state wait_state;
@@ -417,7 +418,7 @@ bool process_terminate(struct process* process, uintptr_t exit_code) {
 		state = spinlock_lock_irqsave(&process->lock);
 		cursor = process->thread_head;
 		while (cursor != NULL && cancel_count < CANCEL_BATCH_SIZE) {
-			if (&cursor->thread != current && !thread_is_terminated(&cursor->thread) &&
+			if ((!exit_current || &cursor->thread != current) && !thread_is_terminated(&cursor->thread) &&
 					!thread_cancel_requested(&cursor->thread) && uthread_retain(cursor)) {
 				cancel_batch[cancel_count++] = cursor;
 			}
@@ -433,15 +434,24 @@ bool process_terminate(struct process* process, uintptr_t exit_code) {
 	}
 
 	if (wake_joiners) {
+		process_domain_process_exited(process);
 		(void)sched_wake_all(&process->join_wait_queue);
 		(void)process_reap_detached(process);
 	}
-	if (current_in_process) {
+	if (current_in_process && exit_current) {
 		process_release(process);
 		sched_exit_current(exit_code);
 	}
 	process_release(process);
 	return true;
+}
+
+bool process_terminate(struct process* process, uintptr_t exit_code) {
+	return process_terminate_internal(process, exit_code, true);
+}
+
+bool process_request_termination(struct process* process, uintptr_t exit_code) {
+	return process_terminate_internal(process, exit_code, false);
 }
 
 enum process_join_result process_join(struct process* process, uintptr_t* out_exit_code) {
@@ -456,19 +466,22 @@ enum process_join_result process_join(struct process* process, uintptr_t* out_ex
 		struct irq_state wait_state;
 		struct irq_state state;
 		uintptr_t exit_code;
+		bool became_zombie;
 
 		wait_state = spinlock_lock_irqsave(&process->join_wait_queue.lock);
 		state = spinlock_lock_irqsave(&process->lock);
 
-		(void)process_mark_zombie_if_complete_locked(process);
+		became_zombie = process_mark_zombie_if_complete_locked(process);
 		if (process->detached) {
 			spinlock_unlock_irqrestore(&process->lock, state);
 			spinlock_unlock_irqrestore(&process->join_wait_queue.lock, wait_state);
+			if (became_zombie) process_domain_process_exited(process);
 			return PROCESS_JOIN_DETACHED;
 		}
 		if (process->joined) {
 			spinlock_unlock_irqrestore(&process->lock, state);
 			spinlock_unlock_irqrestore(&process->join_wait_queue.lock, wait_state);
+			if (became_zombie) process_domain_process_exited(process);
 			return PROCESS_JOIN_ALREADY_JOINED;
 		}
 		if (process->state == PROCESS_STATE_ZOMBIE) {
@@ -476,6 +489,7 @@ enum process_join_result process_join(struct process* process, uintptr_t* out_ex
 			exit_code = process->exit_code;
 			spinlock_unlock_irqrestore(&process->lock, state);
 			spinlock_unlock_irqrestore(&process->join_wait_queue.lock, wait_state);
+			if (became_zombie) process_domain_process_exited(process);
 			if (out_exit_code != NULL) *out_exit_code = exit_code;
 			return PROCESS_JOIN_OK;
 		}
@@ -546,6 +560,7 @@ static void process_finalize(struct process* process) {
 	(void)process_destroy_cap_object(process);
 	address_space_destroy_process(&process->address_space);
 	process_channel_state_deinit(&process->channel_state);
+	process_domain_release(process->domain);
 	free((void*)process->name);
 	memset(process, 0, sizeof(*process));
 	free(process);
@@ -571,7 +586,6 @@ bool process_reap_detached(struct process* process) {
 bool process_destroy(struct process* process) {
 	struct irq_state state;
 	struct uthread* cursor;
-	struct process* removed;
 
 	if (process == NULL) return false;
 
@@ -607,13 +621,10 @@ bool process_destroy(struct process* process) {
 	io_port_process_deinit(process);
 #endif
 
-	removed = NULL;
 	cap_object_cleanup_for_process(process->pid);
-	if (id_table_remove(&process_table, process->pid, (void**)&removed) != ID_TABLE_OK || removed != process) {
-		return false;
-	}
+	if (!process_domain_unregister_process(process, &process_table)) return false;
 	cap_drop_for_process(process->pid);
-	process_release(removed);
+	process_release(process);
 	return true;
 }
 
@@ -714,6 +725,7 @@ void process_notify_thread_exit(struct process* process, struct thread* thread, 
 	spinlock_unlock_irqrestore(&process->join_wait_queue.lock, wait_state);
 
 	if (wake_joiners) {
+		process_domain_process_exited(process);
 		cap_pending_call_cancel_caller(process->pid);
 		cap_pending_call_cancel_provider(process->pid);
 		(void)sched_wake_all(&process->join_wait_queue);

@@ -12,6 +12,7 @@
 
 struct cpu;
 struct io_port_state;
+struct process_domain;
 struct uthread;
 
 enum process_state {
@@ -31,6 +32,7 @@ enum process_result {
 	PROCESS_THREAD_CONTEXT_UNSUPPORTED,
 	PROCESS_THREAD_SCHEDULER_REJECTED,
 	PROCESS_THREAD_ID_EXHAUSTED,
+	PROCESS_DOMAIN_CLOSED,
 };
 
 enum process_join_result {
@@ -112,6 +114,13 @@ struct process {
 	process_id_t pid;
 	/* Monotonic identity used to keep reused PIDs separate in traces. */
 	uint64_t trace_id;
+	/* Immutable domain, pinned until process finalization. Remaining fields are domain-lock protected. */
+	struct process_domain* domain;
+	struct process* domain_next;
+	bool domain_live;
+	bool domain_termination_requested;
+	/* Private link owned by the termination dispatcher after claiming this process. */
+	struct process* domain_termination_next;
 	const char* name;
 	enum process_state state;
 	/* Exit code produced when the process terminates. */
@@ -188,8 +197,8 @@ enum process_thread_detach_result process_detach_thread(struct process* process,
 /* Request deferred cancellation of a process thread. */
 enum process_thread_cancel_result process_cancel_thread(struct process* process, struct uthread* thread);
 
-/* Allocate and initialize a process, but do not start it. */
-enum process_result process_create(struct process** out_process, const char* name);
+/* Allocate a process in the given domain, without starting it. */
+enum process_result process_create(struct process** out_process, const char* name, struct process_domain* domain);
 
 /* Block until process exits, then publish its process exit code. */
 enum process_join_result process_join(struct process* process, uintptr_t* out_exit_code);
@@ -205,6 +214,9 @@ enum process_detach_result process_detach(struct process* process);
  * If termination completes an already-detached process, it may be reaped before this returns.
  */
 bool process_terminate(struct process* process, uintptr_t exit_code);
+
+/* Request deferred termination, including the current thread, without exiting the caller in this function. */
+bool process_request_termination(struct process* process, uintptr_t exit_code);
 
 /* Unregister a process and release table ownership. Final teardown waits for acquired references. */
 bool process_destroy(struct process* process);

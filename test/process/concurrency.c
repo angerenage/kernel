@@ -1,3 +1,5 @@
+#include <core/process_domain.h>
+
 #include "test_support.h"
 
 struct process_main_start_ctx {
@@ -41,7 +43,7 @@ Test(process, start_main_thread_allows_exactly_one_concurrent_claim) {
 	size_t successes;
 
 	init_process_test_environment();
-	cr_assert_eq(process_create(&process, "main-race"), PROCESS_OK, "process_create failed");
+	cr_assert_eq(process_create(&process, "main-race", process_domain_root()), PROCESS_OK, "process_create failed");
 
 	first = (struct process_main_start_ctx){
 		.process = process,

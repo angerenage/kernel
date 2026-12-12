@@ -1,6 +1,7 @@
 #include <pthread.h>
 
 #include <core/process.h>
+#include <core/process_domain.h>
 
 #include "test_support.h"
 
@@ -58,7 +59,7 @@ Test(capability, grant_target_accepts_new_process_and_rejects_terminated_process
 	process_id_t pid;
 
 	cap_test_setup();
-	cr_assert_eq(process_create(&target, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&target, NULL, process_domain_root()), PROCESS_OK);
 	cr_assert_not_null(target);
 	pid = process_pid(target);
 	object_id = cap_object_create(0x401u, NULL, NULL);
@@ -91,7 +92,7 @@ Test(capability, grant_target_is_closed_before_destroy_cleanup) {
 	pthread_t destroy_thread;
 
 	cap_test_setup();
-	cr_assert_eq(process_create(&target, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&target, NULL, process_domain_root()), PROCESS_OK);
 	cr_assert_not_null(target);
 	pid = process_pid(target);
 
@@ -141,7 +142,7 @@ Test(capability, delegation_to_closed_target_has_no_topology_or_lifecycle_side_e
 	size_t grants_before;
 
 	cap_test_setup();
-	cr_assert_eq(process_create(&target, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&target, NULL, process_domain_root()), PROCESS_OK);
 	cr_assert_not_null(target);
 	pid = process_pid(target);
 	cr_assert(process_terminate(target, PROCESS_EXIT_SYSTEM_UNKNOWN));

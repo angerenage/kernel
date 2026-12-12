@@ -2,6 +2,8 @@
 
 #include <test_memory.h>
 
+#include <core/process_domain.h>
+
 #define SYSCALL_TEST_ARENA_SIZE KiB(2048)
 #define SYSCALL_TEST_HEAP_SIZE KiB(256)
 
@@ -67,7 +69,7 @@ struct process* syscall_test_spawn_process(const char* name) {
 	struct process* process = NULL;
 	struct uthread* main_thread;
 
-	cr_assert_eq(process_create(&process, name), PROCESS_OK);
+	cr_assert_eq(process_create(&process, name, process_domain_root()), PROCESS_OK);
 	cr_assert_not_null(process);
 	cr_assert_eq(
 			process_spawn_thread(process,

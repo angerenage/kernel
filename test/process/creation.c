@@ -1,3 +1,5 @@
+#include <core/process_domain.h>
+
 #include "test_support.h"
 
 Test(process, create_initializes_pid_new_state_and_address_space) {
@@ -8,7 +10,7 @@ Test(process, create_initializes_pid_new_state_and_address_space) {
 
 	init_process_test_environment();
 
-	result = process_create(&process, "init");
+	result = process_create(&process, "init", process_domain_root());
 	cr_assert_eq(result, PROCESS_OK, "process_create failed: %d", result);
 	cr_assert_not_null(process, "process_create did not return a process");
 	pid = process_pid(process);

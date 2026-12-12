@@ -9,6 +9,7 @@ core_sources = files(
 	'interrupt.c',
 	'id_table.c',
 	'process.c',
+	'process_domain.c',
 	'ring_buffer.c',
 	'signal.c',
 	'user_return.c',

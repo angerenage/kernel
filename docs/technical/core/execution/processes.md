@@ -2,9 +2,9 @@
 
 ## Process creation
 
-`process_create()` in `core/process.c` allocates the descriptor and name, initializes its lock, join queue, channel state, and userspace address space, then allocates a PID from the process table. The table owns the initial reference. The new process is published in `PROCESS_STATE_NEW` with no threads.
+`process_create_in_domain()` in `core/process.c` allocates the descriptor and name, initializes its lock, join queue, channel state, and userspace address space, then registers its PID and membership atomically with respect to domain closure. The table owns the initial reference. The new process is published in `PROCESS_STATE_NEW` with no threads. `process_create()` is the compatibility entry point that inherits the current domain or selects the root from kernel-only execution. See [process domains](process-domains.md).
 
-Creation rolls back in reverse order. PID allocation failure destroys the address space and name. Address-space creation failure frees the descriptor. The process is not visible through `process_acquire()` until its PID has been installed.
+Creation rolls back in reverse order. PID allocation failure or a closed domain destroys the address space and name. Address-space creation failure frees the descriptor. The process is not visible through `process_acquire()` until its PID and domain membership have been installed.
 
 `struct process` contains a `parent` field, but `process_create()` does not assign it and no current process lifecycle code reads it. Supervised ownership instead uses an explicit guardian object.
 

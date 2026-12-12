@@ -1,3 +1,5 @@
+#include <core/process_domain.h>
+
 #include "test_support.h"
 
 Test(process, spawn_thread_allocates_joinable_thread_in_process_address_space) {
@@ -247,7 +249,7 @@ Test(process, prepared_main_thread_is_not_visible_or_runnable_until_commit) {
 	size_t run_queue_before;
 
 	init_process_test_environment();
-	cr_assert_eq(process_create(&process, "prepared-main"), PROCESS_OK, "process_create failed");
+	cr_assert_eq(process_create(&process, "prepared-main", process_domain_root()), PROCESS_OK, "process_create failed");
 	run_queue_before = sched_run_queue_depth(cpu_current());
 
 	cr_assert_eq(process_prepare_main_thread(process,
@@ -292,7 +294,7 @@ Test(process, commit_main_thread_publishes_and_schedules_exactly_once) {
 	size_t run_queue_before;
 
 	init_process_test_environment();
-	cr_assert_eq(process_create(&process, "commit-main"), PROCESS_OK, "process_create failed");
+	cr_assert_eq(process_create(&process, "commit-main", process_domain_root()), PROCESS_OK, "process_create failed");
 	run_queue_before = sched_run_queue_depth(cpu_current());
 	cr_assert_eq(process_prepare_main_thread(process,
 						 &thread,

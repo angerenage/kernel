@@ -1,3 +1,5 @@
+#include <core/process_domain.h>
+
 #include "test_support.h"
 
 Test(process, destroy_rejects_live_main_thread) {
@@ -74,7 +76,7 @@ Test(process, join_destroy_failure_restores_retryable_join) {
 	process_id_t pid;
 
 	init_process_test_environment();
-	cr_assert_eq(process_create(&process, "join-destroy-retry"), PROCESS_OK);
+	cr_assert_eq(process_create(&process, "join-destroy-retry", process_domain_root()), PROCESS_OK);
 	pid = process_pid(process);
 	process->main_thread_starting = true;
 
@@ -117,7 +119,7 @@ Test(process, detached_new_process_is_reaped_when_terminated) {
 
 	init_process_test_environment();
 	processes_before = process_count();
-	cr_assert_eq(process_create(&process, "detach-then-terminate"), PROCESS_OK);
+	cr_assert_eq(process_create(&process, "detach-then-terminate", process_domain_root()), PROCESS_OK);
 	pid = process_pid(process);
 
 	cr_assert_eq(process_detach(process), PROCESS_DETACH_OK);
@@ -135,7 +137,7 @@ Test(process, zombie_process_is_reaped_when_detached) {
 
 	init_process_test_environment();
 	processes_before = process_count();
-	cr_assert_eq(process_create(&process, "terminate-then-detach"), PROCESS_OK);
+	cr_assert_eq(process_create(&process, "terminate-then-detach", process_domain_root()), PROCESS_OK);
 	pid = process_pid(process);
 
 	cr_assert(process_terminate(process, 42u), "terminating a joinable NEW process should succeed");
@@ -193,13 +195,14 @@ Test(process, acquired_reference_defers_final_teardown) {
 	struct process* retained = NULL;
 	process_id_t pid;
 	size_t baseline;
+	struct process_domain* domain = process_domain_root();
 
 	init_process_test_environment();
-	cr_assert_eq(process_create(&warmup, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&warmup, NULL, domain), PROCESS_OK);
 	cr_assert(process_destroy(warmup));
 	baseline = heap_free_bytes();
 
-	cr_assert_eq(process_create(&process, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&process, NULL, domain), PROCESS_OK);
 	pid = process_pid(process);
 	retained = process_acquire(pid);
 	cr_assert_eq(retained, process);

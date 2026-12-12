@@ -11,6 +11,7 @@
 #include <core/address_transfer.h>
 #include <core/memory.h>
 #include <core/process.h>
+#include <core/process_domain.h>
 #include <kernel/elf_loader.h>
 
 #include "capability/memory.h"
@@ -231,6 +232,7 @@ enum kernel_elf_load_result kernel_elf_load_process(
 		const struct boot_module* module, const char* name, struct kernel_elf_process* out_process) {
 	struct elf64_ehdr ehdr;
 	struct process* process = NULL;
+	struct process_domain* domain;
 	enum process_result create_result;
 	uintptr_t heap_base = 0u;
 	bool saw_load = false;
@@ -242,7 +244,8 @@ enum kernel_elf_load_result kernel_elf_load_process(
 	memcpy(&ehdr, module->address, sizeof(ehdr));
 	if (!kernel_elf_header_valid(&ehdr, module->size)) return KERNEL_ELF_LOAD_BAD_FORMAT;
 
-	create_result = process_create(&process, name);
+	domain = process_domain_of(process_current());
+	create_result = process_create(&process, name, domain != NULL ? domain : process_domain_root());
 	if (create_result != PROCESS_OK)
 		return create_result == PROCESS_NO_MEMORY ? KERNEL_ELF_LOAD_NO_MEMORY : KERNEL_ELF_LOAD_MAP_FAILED;
 

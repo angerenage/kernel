@@ -2,6 +2,8 @@
 
 #include <test_memory.h>
 
+#include <core/process_domain.h>
+
 #define PROCESS_TEST_ARENA_SIZE KiB(2048)
 #define PROCESS_TEST_HEAP_SIZE KiB(256)
 
@@ -87,7 +89,7 @@ enum process_result create_process_with_main_thread(
 
 	if (out_process == NULL || params == NULL) return PROCESS_INVALID_ARGUMENTS;
 	*out_process = NULL;
-	process_result = process_create(&process, params->name);
+	process_result = process_create(&process, params->name, process_domain_root());
 	if (process_result != PROCESS_OK) return process_result;
 	thread_result = process_spawn_thread(process,
 			&main_thread,

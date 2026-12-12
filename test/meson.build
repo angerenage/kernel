@@ -405,6 +405,7 @@ test_suites = hosted_test_suites + [
 			'address_space/mock_paging.c',
 			'process/test_support.c',
 			'process/creation.c',
+			'process/domains.c',
 			'process/threads.c',
 			'process/lifecycle.c',
 			'process/concurrency.c',

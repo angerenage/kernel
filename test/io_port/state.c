@@ -1,4 +1,5 @@
 #include <core/io_port.h>
+#include <core/process_domain.h>
 
 #include "../mocks/hal/io_port_mock.h"
 #include "../process/test_support.h"
@@ -9,7 +10,7 @@ Test(io_port, mappings_are_lazy_independent_and_generation_cached) {
 
 	init_process_test_environment();
 	hal_io_port_mock_reset();
-	cr_assert_eq(process_create(&process, "io-port-state"), PROCESS_OK);
+	cr_assert_eq(process_create(&process, "io-port-state", process_domain_root()), PROCESS_OK);
 	cr_assert_not_null(process);
 	cr_assert_null(process->io_port_state);
 	cr_assert_eq(io_port_process_mapping_count(process), 0u);
@@ -67,7 +68,7 @@ Test(io_port, teardown_revokes_all_mappings_once) {
 
 	init_process_test_environment();
 	hal_io_port_mock_reset();
-	cr_assert_eq(process_create(&process, "io-port-teardown"), PROCESS_OK);
+	cr_assert_eq(process_create(&process, "io-port-teardown", process_domain_root()), PROCESS_OK);
 	cr_assert_eq(io_port_map(process, 10u, 0x3f8u, 8u), IO_PORT_OK);
 	cr_assert_eq(io_port_map(process, 11u, 0x3f8u, 8u), IO_PORT_OK);
 	cr_assert_eq(io_port_process_mapping_count(process), 2u);

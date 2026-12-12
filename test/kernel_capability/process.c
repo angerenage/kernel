@@ -1,5 +1,7 @@
 #include "../../kernel/src/capability/process.h"
 
+#include <core/process_domain.h>
+
 #include "test_support.h"
 
 Test(kernel_capability_process, last_control_grant_reclaims_unstarted_process) {
@@ -11,7 +13,7 @@ Test(kernel_capability_process, last_control_grant_reclaims_unstarted_process) {
 
 	kernel_capability_test_begin(&ctx, "kernel-cap/process-new");
 	process_count_before = process_count();
-	cr_assert_eq(process_create(&prepared, "prepared"), PROCESS_OK);
+	cr_assert_eq(process_create(&prepared, "prepared", process_domain_root()), PROCESS_OK);
 	prepared_pid = process_pid(prepared);
 	process_cap = kernel_process_grant(prepared, process_pid(ctx.process), CAP_CALL | CAP_EXEC | CAP_DESTROY);
 	cr_assert_neq(process_cap, CAP_ID_INVALID);
@@ -71,7 +73,7 @@ Test(kernel_capability_process, validates_exact_capability_target_and_rights) {
 	cr_assert_not_null(object);
 	matching = cap_create(object_id, process_pid(ctx.process), CAP_CALL | CAP_READ, NULL);
 	cr_assert_neq(matching, CAP_ID_INVALID);
-	cr_assert_eq(process_create(&other, "other"), PROCESS_OK);
+	cr_assert_eq(process_create(&other, "other", process_domain_root()), PROCESS_OK);
 	foreign = cap_create(object_id, process_pid(other), CAP_CALL | CAP_READ, NULL);
 	cr_assert_neq(foreign, CAP_ID_INVALID);
 

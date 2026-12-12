@@ -14,6 +14,7 @@
 #include <core/capability.h>
 #include <core/cpu.h>
 #include <core/process.h>
+#include <core/process_domain.h>
 #include <core/sched.h>
 #include <core/signal.h>
 #include <core/thread.h>
@@ -1254,7 +1255,7 @@ Test(signal, failed_first_grant_preserves_the_published_object_for_retry) {
 	cr_assert_eq(capability_object_count(), 1u);
 	cr_assert_eq(capability_count(), 0u);
 
-	cr_assert_eq(process_create(&recipient, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&recipient, NULL, process_domain_root()), PROCESS_OK);
 	cap = kernel_signal_grant(signal, process_pid(recipient), CAP_SIGNAL);
 	cr_assert_neq(cap, CAP_ID_INVALID);
 	cr_assert_eq(signal_cap_object_id(signal), object_id);
@@ -1275,11 +1276,12 @@ Test(signal, concurrent_grants_share_first_and_replacement_capability_objects) {
 	struct signal* signal;
 	cap_object_id_t first_object_id = CAP_OBJECT_ID_INVALID;
 	process_id_t recipient_pid;
+	struct process_domain* domain = process_domain_root();
 
 	ipc_test_init_heap();
 	capability_init();
 	cr_assert(address_space_init(), "address_space_init failed");
-	cr_assert_eq(process_create(&recipient, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&recipient, NULL, domain), PROCESS_OK);
 	recipient_pid = process_pid(recipient);
 	signal = signal_create();
 	cr_assert_not_null(signal);
@@ -1337,7 +1339,7 @@ Test(signal, final_capability_drop_destroys_an_abandoned_signal) {
 	ipc_test_init_heap();
 	capability_init();
 	cr_assert(address_space_init(), "address_space_init failed");
-	cr_assert_eq(process_create(&recipient, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&recipient, NULL, process_domain_root()), PROCESS_OK);
 	signal = signal_create();
 	cr_assert_not_null(signal);
 	signal_id_value = signal_id(signal);
@@ -1363,7 +1365,7 @@ Test(signal, delegated_capability_keeps_signal_until_the_final_drop) {
 	ipc_test_init_heap();
 	capability_init();
 	cr_assert(address_space_init(), "address_space_init failed");
-	cr_assert_eq(process_create(&recipient, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&recipient, NULL, process_domain_root()), PROCESS_OK);
 	signal = signal_create();
 	cr_assert_not_null(signal);
 	signal_id_value = signal_id(signal);
@@ -1460,12 +1462,13 @@ Test(signal, direct_operations_use_specific_rights_without_cap_call) {
 	cap_id_t control_cap;
 	cap_id_t info_cap;
 	syscall_result_t result;
+	struct process_domain* domain = process_domain_root();
 
 	ipc_test_init_heap();
 	capability_init();
 	cr_assert(address_space_init(), "address_space_init failed");
-	cr_assert_eq(process_create(&sender_process, NULL), PROCESS_OK);
-	cr_assert_eq(process_create(&reader_process, NULL), PROCESS_OK);
+	cr_assert_eq(process_create(&sender_process, NULL, domain), PROCESS_OK);
+	cr_assert_eq(process_create(&reader_process, NULL, domain), PROCESS_OK);
 	cr_assert_not_null(sender_process);
 	cr_assert_not_null(reader_process);
 	sender_pid = process_pid(sender_process);

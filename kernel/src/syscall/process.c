@@ -8,6 +8,7 @@
 #include <core/address_transfer.h>
 #include <core/capability.h>
 #include <core/process.h>
+#include <core/process_domain.h>
 #include <core/syscall.h>
 #include <core/uthread.h>
 
@@ -116,7 +117,7 @@ syscall_result_t syscall_create_process(
 	copy_result = syscall_copy_string_arg(0u, arg0, 1u, arg1, &name);
 	if (copy_result.status != SYSCALL_STATUS_OK) return copy_result;
 
-	result = process_create(&process, name);
+	result = process_create(&process, name, process_domain_of(caller));
 	free(name);
 	if (result != PROCESS_OK) return syscall_result_from_process_create(result);
 

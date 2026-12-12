@@ -5,6 +5,7 @@ The execution subsystem combines process ownership, thread contexts, per-CPU sch
 ## Implementation map
 
 - [Processes and ownership](processes.md) describes process creation, thread attachment, process state, joining, detachment, termination, and final storage release.
+- [Process domains](process-domains.md) describes immutable membership, hierarchical termination and independent domain lifetime.
 - [Threads and execution contexts](threads-and-contexts.md) describes generic thread state, kernel and userspace stacks, architecture contexts, startup, and transitions between kernel and user mode.
 - [Scheduling and preemption](scheduling.md) describes per-CPU run queues, placement, dispatch, address-space switching, timer preemption, idle threads, and affinity.
 - [Blocking and termination](blocking-and-termination.md) follows wait admission, wake races, sleep, parking, cancellation, joining, and deferred reclamation.
