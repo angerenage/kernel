@@ -12,18 +12,15 @@ struct memory_charge {
 	size_t materialized_bytes;
 };
 
-static bool reserve_counter(struct memory_charge* charge, size_t amount, bool materialized) {
-	size_t* counter;
-	size_t limit;
+static bool reserve_counter(struct memory_charge* charge, size_t amount) {
 	size_t current;
 
 	if (charge == NULL || amount == 0u) return false;
-	counter = materialized ? &charge->materialized_bytes : &charge->allocated_bytes;
-	limit = materialized ? __atomic_load_n(&charge->allocated_bytes, __ATOMIC_ACQUIRE) : charge->quota_bytes;
-	current = __atomic_load_n(counter, __ATOMIC_ACQUIRE);
+	current = __atomic_load_n(&charge->allocated_bytes, __ATOMIC_ACQUIRE);
 	for (;;) {
-		if (current > limit || amount > limit - current) return false;
-		if (__atomic_compare_exchange_n(counter, &current, current + amount, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+		if (current > charge->quota_bytes || amount > charge->quota_bytes - current) return false;
+		if (__atomic_compare_exchange_n(
+					&charge->allocated_bytes, &current, current + amount, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
 			return true;
 	}
 }
@@ -38,14 +35,15 @@ static void release_counter(struct memory_charge* charge, size_t amount, bool ma
 	if (previous < amount) hcf();
 }
 
-static bool reserve(struct memory_charge* charge, size_t amount, bool materialized) {
+static bool reserve(struct memory_charge* charge, size_t amount) {
 	struct memory_charge* current;
 	struct memory_charge* rollback;
 
+	if (charge == NULL || amount == 0u) return false;
 	for (current = charge; current != NULL; current = current->parent) {
-		if (reserve_counter(current, amount, materialized)) continue;
+		if (reserve_counter(current, amount)) continue;
 		for (rollback = charge; rollback != current; rollback = rollback->parent)
-			release_counter(rollback, amount, materialized);
+			release_counter(rollback, amount, false);
 		return false;
 	}
 	return true;
@@ -105,15 +103,21 @@ void memory_charge_release(struct memory_charge* charge) {
 }
 
 bool memory_charge_reserve_allocated(struct memory_charge* charge, size_t size) {
-	return reserve(charge, size, false);
+	return reserve(charge, size);
 }
 
 void memory_charge_release_allocated(struct memory_charge* charge, size_t size) {
 	release_usage(charge, size, false);
 }
 
-bool memory_charge_reserve_materialized(struct memory_charge* charge, size_t size) {
-	return reserve(charge, size, true);
+void memory_charge_publish_materialized(struct memory_charge* charge, size_t size) {
+	/* The backing already owns the logical reservation at every level.
+	 * Only non-overlapping, committed extents may be published here. */
+	if (charge == NULL || size == 0u) hcf();
+	for (struct memory_charge* current = charge; current != NULL; current = current->parent) {
+		size_t previous = __atomic_fetch_add(&current->materialized_bytes, size, __ATOMIC_ACQ_REL);
+		if (previous > current->quota_bytes || size > current->quota_bytes - previous) hcf();
+	}
 }
 
 void memory_charge_release_materialized(struct memory_charge* charge, size_t size) {

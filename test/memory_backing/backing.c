@@ -1,6 +1,8 @@
 #include <pthread.h>
 #include <string.h>
 
+#include <core/memory_charge.h>
+
 #include "../../core/memory/memory_backing_tree.h"
 #include "test_support.h"
 
@@ -210,6 +212,43 @@ static void* materialize_worker(void* argument) {
 	context->result = memory_backing_materialize(context->backing,
 			&(const struct memory_backing_materialize_request){.offset = context->granule, .size = context->granule});
 	return NULL;
+}
+
+Test(memory_backing, concurrent_charged_materialization_with_no_spare_quota) {
+	enum { THREAD_COUNT = 16 };
+	struct memory_backing* backing;
+	struct memory_charge* parent;
+	struct memory_charge* charge;
+	struct materialize_thread_context contexts[THREAD_COUNT];
+	pthread_t threads[THREAD_COUNT];
+
+	backing_test_pmm_init();
+	size_t granule = backing_test_granule();
+	cr_assert(memory_charge_create(2u * granule, NULL, &parent));
+	cr_assert(memory_charge_create(2u * granule, parent, &charge));
+	cr_assert(memory_charge_reserve_allocated(charge, 2u * granule));
+	cr_assert(memory_backing_create_anonymous(2u * granule, &backing));
+	cr_assert(memory_backing_set_charge(backing, charge, 2u * granule));
+	cr_assert(memory_backing_materialize(backing, &(const struct memory_backing_materialize_request){.size = granule}));
+	cr_assert_eq(memory_charge_materialized(charge), granule);
+	for (size_t i = 0u; i < THREAD_COUNT; i++) {
+		contexts[i] = (struct materialize_thread_context){.backing = backing, .granule = granule};
+		cr_assert_eq(pthread_create(&threads[i], NULL, materialize_worker, &contexts[i]), 0);
+	}
+	for (size_t i = 0u; i < THREAD_COUNT; i++) {
+		cr_assert_eq(pthread_join(threads[i], NULL), 0);
+		cr_assert(contexts[i].result);
+	}
+	cr_assert_eq(memory_charge_allocated(charge), 2u * granule);
+	cr_assert_eq(memory_charge_materialized(charge), 2u * granule);
+	cr_assert_eq(memory_charge_materialized(parent), 2u * granule);
+	memory_backing_release(backing);
+	cr_assert_eq(memory_charge_allocated(charge), 0u);
+	cr_assert_eq(memory_charge_materialized(charge), 0u);
+	cr_assert_eq(memory_charge_allocated(parent), 0u);
+	cr_assert_eq(memory_charge_materialized(parent), 0u);
+	memory_charge_release(charge);
+	memory_charge_release(parent);
 }
 
 Test(memory_backing, concurrent_materialization_publishes_one_extent) {

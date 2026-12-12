@@ -41,7 +41,7 @@ The layers provide the following rollback behavior:
 
 - PMM allocation, claim, and free validate before bitmap mutation. Failure leaves PMM accounting unchanged.
 - Anonymous materialization allocates unpublished pending extents. A stale topology generation or allocation failure returns all pending pages. Published extents remain.
-- Logical and materialized quota reservations span a charge and its ancestors. If a later level rejects a reservation, earlier levels are returned before the allocation fails.
+- Logical quota reservations span a charge and its ancestors. If a later level rejects a reservation, earlier levels are returned before the allocation fails. Materialized accounting occurs only at successful backing publication, within already reserved logical capacity.
 - CPU and IOMMU page-table operations use `paging_transaction` to restore modified slots and free the correct new or retired table pages.
 - Device projection removes an already mapped IOMMU prefix if a later physical run fails.
 - Core Mapping placement failure discards the unpublished Mapping and its Memory retain.
@@ -80,7 +80,7 @@ The subsystem has these practical limits:
 - Page-table transaction logs use inline records and can allocate additional PMM pages. Failure to grow the log aborts the hardware operation.
 - Process and device virtual placement is limited by reported address widths and the sentinel use of address zero.
 - DMA context IDs and source IDs are limited by controller-reported bit widths.
-- Normal anonymous Memory is limited by the quota of its allocator capability and every ancestor. The reported allocation and materialization counters are page-rounded aggregate values for that allocator subtree. Fixed physical claims, PMM and kernel metadata, and physical-memory availability remain separate limits.
+- Normal anonymous Memory is limited by the quota of its allocator capability and every ancestor. The reported allocation and materialization counters are page-rounded aggregate values for that allocator subtree. Available capacity also reflects estimated root physical headroom, including the pressure from uncharged PMM consumers. These statistics are approximate, not a synchronized snapshot or an admission guarantee. Fixed physical claims and kernel metadata remain outside anonymous-memory quota accounting.
 
 Materialization retries whenever another thread changes backing topology before commit. The loop has no retry bound or fairness mechanism. Under continuous conflicting materialization it can starve while remaining memory-safe.
 

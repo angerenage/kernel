@@ -226,7 +226,7 @@ bool memory_backing_set_charge(struct memory_backing* backing, struct memory_cha
 	struct irq_state state;
 	bool accepted;
 
-	if (backing == NULL || charge == NULL || charged_bytes == 0u) return false;
+	if (backing == NULL || charge == NULL || charged_bytes == 0u || charged_bytes != backing->size) return false;
 	state = spinlock_lock_irqsave(&backing->lock);
 	accepted = backing->kind == MEMORY_BACKING_ANONYMOUS && backing->extents.root == NULL && backing->charge == NULL;
 	if (accepted && !memory_charge_retain(charge)) accepted = false;
@@ -402,10 +402,9 @@ static void insert_and_merge(struct memory_backing* backing, struct memory_backi
 	}
 }
 
-static void rollback_pending(struct memory_backing* backing, struct memory_backing_extent* pending) {
+static void rollback_pending(struct memory_backing_extent* pending) {
 	while (pending != NULL) {
 		struct memory_backing_extent* next = pending->pending_next;
-		if (backing->charge != NULL) memory_charge_release_materialized(backing->charge, pending->size);
 		if (!pmm_free((struct pmm_extent){.address = pending->physical_start, .size = pending->size})) hcf();
 		metadata_free(pending);
 		pending = next;
@@ -419,8 +418,7 @@ struct materialize_plan {
 	bool allow_smaller;
 };
 
-static bool allocate_plan(
-		struct memory_backing* backing, struct memory_backing_extent** pending, const struct materialize_plan* plan) {
+static bool allocate_plan(struct memory_backing_extent** pending, const struct materialize_plan* plan) {
 	size_t logical_start = plan->logical_start;
 	size_t size = plan->size;
 	while (size != 0u) {
@@ -442,11 +440,6 @@ static bool allocate_plan(
 		extent = metadata_alloc();
 		TRACE_BACKING_PHASE(KERNEL_TRACE_VM_BACKING_METADATA_ALLOC, KERNEL_TRACE_RECORD_END);
 		if (extent == NULL) {
-			if (!pmm_free(allocation)) hcf();
-			return false;
-		}
-		if (backing->charge != NULL && !memory_charge_reserve_materialized(backing->charge, allocation.size)) {
-			metadata_free(extent);
 			if (!pmm_free(allocation)) hcf();
 			return false;
 		}
@@ -573,8 +566,10 @@ static void commit_pending_locked(struct memory_backing* backing, struct memory_
 	if (pending == NULL) return;
 	while (pending != NULL) {
 		struct memory_backing_extent* next = pending->pending_next;
+		size_t size = pending->size;
 		pending->pending_next = NULL;
 		insert_and_merge(backing, pending);
+		if (backing->charge != NULL) memory_charge_publish_materialized(backing->charge, size);
 		pending = next;
 	}
 	if (backing->topology_generation == UINT64_MAX) hcf();
@@ -620,11 +615,11 @@ bool memory_backing_materialize(
 				},
 			};
 			cursor = request->offset + request->size;
-			if (!allocate_plan(backing, &pending, &plan)) {
+			if (!allocate_plan(&pending, &plan)) {
 				state = spinlock_lock_irqsave(&backing->lock);
 				retry = generation != backing->topology_generation;
 				spinlock_unlock_irqrestore(&backing->lock, state);
-				rollback_pending(backing, pending);
+				rollback_pending(pending);
 				if (retry) continue;
 				return false;
 			}
@@ -639,16 +634,16 @@ bool memory_backing_materialize(
 			spinlock_unlock_irqrestore(&backing->lock, state);
 			if (retry) break;
 			if (!plan_valid) {
-				rollback_pending(backing, pending);
+				rollback_pending(pending);
 				return false;
 			}
 			if (plan.size == 0u) break;
-			if (!allocate_plan(backing, &pending, &plan)) {
+			if (!allocate_plan(&pending, &plan)) {
 				state = spinlock_lock_irqsave(&backing->lock);
 				retry = generation != backing->topology_generation;
 				spinlock_unlock_irqrestore(&backing->lock, state);
 				if (!retry) {
-					rollback_pending(backing, pending);
+					rollback_pending(pending);
 					return false;
 				}
 				break;
@@ -665,7 +660,7 @@ bool memory_backing_materialize(
 			}
 			spinlock_unlock_irqrestore(&backing->lock, state);
 		}
-		rollback_pending(backing, pending);
+		rollback_pending(pending);
 	}
 }
 

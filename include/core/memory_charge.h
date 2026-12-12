@@ -20,8 +20,8 @@ bool memory_charge_reserve_allocated(struct memory_charge* charge, size_t size);
 /* Release page-rounded logical allocation capacity through the complete charge hierarchy. */
 void memory_charge_release_allocated(struct memory_charge* charge, size_t size);
 
-/* Reserve or release physical pages materialized within already allocated capacity. */
-bool memory_charge_reserve_materialized(struct memory_charge* charge, size_t size);
+/* Account committed physical pages within an existing logical reservation. */
+void memory_charge_publish_materialized(struct memory_charge* charge, size_t size);
 
 /* Release physical pages materialized within already allocated capacity. */
 void memory_charge_release_materialized(struct memory_charge* charge, size_t size);
@@ -35,5 +35,5 @@ size_t memory_charge_allocated(const struct memory_charge* charge);
 /* Read the current aggregate materialized usage of this charge subtree. */
 size_t memory_charge_materialized(const struct memory_charge* charge);
 
-/* Read the available capacity of this charge subtree. */
+/* Read the logical headroom across this charge and its ancestors. */
 size_t memory_charge_available(const struct memory_charge* charge);

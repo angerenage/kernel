@@ -161,10 +161,30 @@ static syscall_result_t allocator_info(const struct cap_request* req, const stru
 	return cap_kernel_write_response(req, &response, sizeof(response));
 }
 
+static size_t saturating_sub(size_t left, size_t right) {
+	return left > right ? left - right : 0u;
+}
+
+static size_t allocator_physical_headroom(void) {
+	const struct memory_charge* charge = root_allocator->charge;
+	size_t allocated = memory_charge_allocated(charge);
+	size_t materialized = memory_charge_materialized(charge);
+	return saturating_sub(pmm_free_size(), saturating_sub(allocated, materialized));
+}
+
 static syscall_result_t allocator_stats(
 		const struct cap_request* req, const struct kernel_memory_allocator* allocator) {
 	const struct pmm_info* pmm = pmm_info();
-	const struct memory_allocator_stats response = {
+	struct memory_allocator_stats response;
+	size_t local_headroom;
+	size_t physical_headroom;
+
+	if ((req->rights & CAP_READ) == 0u) return syscall_result_error(SYSCALL_STATUS_DENIED, 0u);
+	if (req->request_size < sizeof(struct memory_allocator_stats_request) ||
+			!cap_kernel_response_fits(req, sizeof(response)))
+		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
+
+	response = (struct memory_allocator_stats){
 		.quota_bytes = memory_charge_quota(allocator->charge),
 		.allocated_bytes = memory_charge_allocated(allocator->charge),
 		.materialized_bytes = memory_charge_materialized(allocator->charge),
@@ -172,11 +192,13 @@ static syscall_result_t allocator_stats(
 		.allocation_granule = pmm == NULL ? 0u : pmm->allocation_granule,
 	};
 
-	if ((req->rights & CAP_READ) == 0u) return syscall_result_error(SYSCALL_STATUS_DENIED, 0u);
-	if (req->request_size < sizeof(struct memory_allocator_stats_request) ||
-			!cap_kernel_response_fits(req, sizeof(response)))
-		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
-	if (response.materialized_bytes > response.allocated_bytes) return syscall_result_error(SYSCALL_STATUS_FAILED, 0u);
+	/* These are diagnostic samples, not a transaction across the PMM and
+	 * the charge hierarchy. Preserve the public bounds during concurrent changes. */
+	if (response.materialized_bytes > response.allocated_bytes) response.materialized_bytes = response.allocated_bytes;
+	local_headroom = saturating_sub(response.quota_bytes, response.allocated_bytes);
+	if (response.available_bytes > local_headroom) response.available_bytes = local_headroom;
+	physical_headroom = allocator_physical_headroom();
+	if (response.available_bytes > physical_headroom) response.available_bytes = physical_headroom;
 	return cap_kernel_write_response(req, &response, sizeof(response));
 }
 

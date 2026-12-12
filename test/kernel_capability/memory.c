@@ -107,9 +107,55 @@ Test(kernel_capability_memory, allocator_stats_report_root_quota) {
 	cr_assert_eq(stats.quota_bytes, pmm_total_size());
 	cr_assert_leq(stats.allocated_bytes, stats.quota_bytes);
 	cr_assert_leq(stats.materialized_bytes, stats.allocated_bytes);
-	cr_assert_leq(stats.available_bytes, stats.quota_bytes);
+	cr_assert_leq(stats.available_bytes, stats.quota_bytes - stats.allocated_bytes);
 	cr_assert_eq(stats.allocation_granule, pmm->allocation_granule);
 	(void)cap_destroy_by_id(allocator);
+	kernel_capability_test_end(&ctx);
+}
+
+Test(kernel_capability_memory, allocator_stats_include_uncharged_physical_pressure) {
+	struct kernel_capability_test_context ctx;
+	struct memory_allocator_derive_response child;
+	struct memory_allocator_derive_response grandchild;
+	struct memory_allocator_stats before;
+	struct memory_allocator_stats after;
+	struct pmm_extent extent;
+	const size_t granule = TEST_MAPPING_GRANULE;
+	cap_id_t root;
+	syscall_result_t result;
+	const struct memory_allocator_derive_request derive_request = {
+		.header = {.op = MEMORY_ALLOCATOR_OP_DERIVE},
+		.allocator_rights = CAP_CALL | CAP_READ | CAP_ALLOCATE | CAP_DERIVE,
+		.memory_rights = CAP_READ | CAP_WRITE | CAP_MAP,
+		.memory_type_mask = 1ull << MEMORY_TYPE_NORMAL,
+	};
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/allocator-pressure");
+	root = root_allocator(&ctx);
+	result = kernel_capability_test_call(root, &derive_request, sizeof(derive_request), &child, sizeof(child));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	result = kernel_capability_test_call(
+			child.allocator_cap, &derive_request, sizeof(derive_request), &grandchild, sizeof(grandchild));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+
+	before = allocator_stats(root);
+	cr_assert_geq(before.available_bytes, granule);
+	cr_assert_eq(allocator_stats(child.allocator_cap).available_bytes, before.available_bytes);
+	cr_assert_eq(allocator_stats(grandchild.allocator_cap).available_bytes, before.available_bytes);
+	cr_assert(pmm_alloc(&(const struct pmm_alloc_request){.size = granule}, &extent));
+	after = allocator_stats(root);
+	cr_assert_eq(after.quota_bytes, before.quota_bytes);
+	cr_assert_eq(after.allocated_bytes, before.allocated_bytes);
+	cr_assert_eq(after.materialized_bytes, before.materialized_bytes);
+	cr_assert_eq(after.available_bytes, before.available_bytes - granule);
+	cr_assert_eq(allocator_stats(child.allocator_cap).available_bytes, after.available_bytes);
+	cr_assert_eq(allocator_stats(grandchild.allocator_cap).available_bytes, after.available_bytes);
+
+	cr_assert(pmm_free(extent));
+	cr_assert_eq(allocator_stats(root).available_bytes, before.available_bytes);
+	cr_assert(cap_destroy_by_id(grandchild.allocator_cap));
+	cr_assert(cap_destroy_by_id(child.allocator_cap));
+	cr_assert(cap_destroy_by_id(root));
 	kernel_capability_test_end(&ctx);
 }
 
@@ -172,6 +218,59 @@ Test(kernel_capability_memory, allocator_quota_tracks_allocated_and_materialized
 	cr_assert_eq(stats.materialized_bytes, 0u);
 	cr_assert_eq(stats.available_bytes, 2u * granule);
 	cr_assert(cap_destroy_by_id(child.allocator_cap));
+	cr_assert(cap_destroy_by_id(root));
+	kernel_capability_test_end(&ctx);
+}
+
+Test(kernel_capability_memory, allocator_sibling_quota_pressure_and_rollback) {
+	struct kernel_capability_test_context ctx;
+	struct memory_allocator_derive_response parent;
+	struct memory_allocator_derive_response left;
+	struct memory_allocator_derive_response right;
+	struct memory_allocator_stats stats;
+	struct memory_allocator_alloc_response response;
+	const size_t granule = TEST_MAPPING_GRANULE;
+	cap_id_t root;
+	cap_id_t allocated;
+	syscall_result_t result;
+	const struct memory_allocator_derive_request derive_request = {
+		.header = {.op = MEMORY_ALLOCATOR_OP_DERIVE},
+		.allocator_rights = CAP_CALL | CAP_READ | CAP_ALLOCATE | CAP_DERIVE,
+		.memory_rights = CAP_READ | CAP_WRITE | CAP_MAP,
+		.memory_type_mask = 1ull << MEMORY_TYPE_NORMAL,
+		.normal_memory_quota = 2u * TEST_MAPPING_GRANULE,
+	};
+	const struct memory_allocator_alloc_request request = {
+		.header = {.op = MEMORY_ALLOCATOR_OP_ALLOC},
+		.size = 2u * TEST_MAPPING_GRANULE,
+	};
+
+	kernel_capability_test_begin(&ctx, "kernel-cap/allocator-siblings");
+	root = root_allocator(&ctx);
+	result = kernel_capability_test_call(root, &derive_request, sizeof(derive_request), &parent, sizeof(parent));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	result = kernel_capability_test_call(
+			parent.allocator_cap, &derive_request, sizeof(derive_request), &left, sizeof(left));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+	result = kernel_capability_test_call(
+			parent.allocator_cap, &derive_request, sizeof(derive_request), &right, sizeof(right));
+	cr_assert_eq(result.status, SYSCALL_STATUS_OK);
+
+	allocated = allocate_memory(left.allocator_cap, granule);
+	stats = allocator_stats(right.allocator_cap);
+	cr_assert_eq(stats.quota_bytes, 2u * granule);
+	cr_assert_eq(stats.allocated_bytes, 0u);
+	cr_assert_eq(stats.available_bytes, granule);
+	result = kernel_capability_test_call(right.allocator_cap, &request, sizeof(request), &response, sizeof(response));
+	cr_assert_eq(result.status, SYSCALL_STATUS_FAILED);
+	cr_assert_eq(allocator_stats(right.allocator_cap).allocated_bytes, 0u);
+	cr_assert_eq(allocator_stats(parent.allocator_cap).allocated_bytes, granule);
+
+	cr_assert(cap_destroy_by_id(allocated));
+	cr_assert_eq(allocator_stats(right.allocator_cap).available_bytes, 2u * granule);
+	cr_assert(cap_destroy_by_id(right.allocator_cap));
+	cr_assert(cap_destroy_by_id(left.allocator_cap));
+	cr_assert(cap_destroy_by_id(parent.allocator_cap));
 	cr_assert(cap_destroy_by_id(root));
 	kernel_capability_test_end(&ctx);
 }

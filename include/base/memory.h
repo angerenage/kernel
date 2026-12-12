@@ -73,7 +73,10 @@ struct memory_allocator_stats_request {
 	struct memory_allocator_request_header header;
 };
 
-/* Current NORMAL-memory accounting snapshot for one allocator subtree, values are page-rounded. */
+/*
+ * Approximate, page-rounded anonymous-memory accounting for one allocator subtree.
+ * quota_bytes may exceed allocated_bytes + available_bytes under external pressure.
+ */
 struct memory_allocator_stats {
 	size_t quota_bytes;
 	size_t allocated_bytes;

@@ -54,24 +54,26 @@ static void print_usage(void) {
 				 "  -L, --line    print one key=value line\n"
 				 "      --help    display this help and exit\n"
 				 "\n"
-				 "All reported capacity is scoped to this program's allocator environment.\n");
+				 "All reported capacity is scoped to this program's allocator environment.\n"
+				 "Used is committed memory and free is estimated additional capacity.\n"
+				 "External memory pressure may reduce free without increasing used.\n");
 }
 
 static bool unit_divisor(enum free_unit unit, size_t* out_divisor) {
 	static const size_t binary_divisors[] = {
-		1u,
-		1024u,
-		1024u * 1024u,
-		1024u * 1024u * 1024u,
-		1024u * 1024u * 1024u * 1024u,
-		1024u * 1024u * 1024u * 1024u * 1024u,
+		1ull,
+		1024ull,
+		1024ull * 1024ull,
+		1024ull * 1024ull * 1024ull,
+		1024ull * 1024ull * 1024ull * 1024ull,
+		1024ull * 1024ull * 1024ull * 1024ull * 1024ull,
 	};
 	static const size_t decimal_divisors[] = {
-		1000u,
-		1000u * 1000u,
-		1000u * 1000u * 1000u,
-		1000u * 1000u * 1000u * 1000u,
-		1000u * 1000u * 1000u * 1000u * 1000u,
+		1000ull,
+		1000ull * 1000ull,
+		1000ull * 1000ull * 1000ull,
+		1000ull * 1000ull * 1000ull * 1000ull,
+		1000ull * 1000ull * 1000ull * 1000ull * 1000ull,
 	};
 
 	if (out_divisor == NULL) return false;
@@ -111,10 +113,12 @@ static bool format_human(size_t value, bool si, char* output, size_t output_size
 		index++;
 	}
 	whole = value / divisor;
-	/* Dividing before multiplying avoids overflow for values near SIZE_MAX. */
-	fraction = (value % divisor) / (divisor / 10u);
+
 	if (index == 0u) result = snprintf(output, output_size, "%zu%s", whole, names[index]);
-	else result = snprintf(output, output_size, "%zu.%zu%s", whole, fraction, names[index]);
+	else {
+		fraction = ((value % divisor) * 10u) / divisor;
+		result = snprintf(output, output_size, "%zu.%zu%s", whole, fraction, names[index]);
+	}
 	return result >= 0 && (size_t)result < output_size;
 }
 
