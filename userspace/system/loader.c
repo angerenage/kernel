@@ -4,8 +4,9 @@
 #include <system/loader.h>
 #include <runtime/diagnostic.h>
 
-syscall_status_t loader_load(cap_id_t loader_cap, cap_id_t module_cap, struct loader_load_response* out_response) {
-	const struct loader_load_request request = {.module_cap = module_cap};
+syscall_status_t loader_load(
+		cap_id_t loader_cap, cap_id_t module_cap, cap_id_t domain_cap, struct loader_load_response* out_response) {
+	const struct loader_load_request request = {.module_cap = module_cap, .domain_cap = domain_cap};
 	syscall_result_t result;
 
 	if (loader_cap == CAP_ID_INVALID) {
@@ -14,6 +15,10 @@ syscall_status_t loader_load(cap_id_t loader_cap, cap_id_t module_cap, struct lo
 	}
 	if (module_cap == CAP_ID_INVALID) {
 		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(module_cap);
+		return SYSCALL_STATUS_BAD_ARGUMENT;
+	}
+	if (domain_cap == CAP_ID_INVALID) {
+		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(domain_cap);
 		return SYSCALL_STATUS_BAD_ARGUMENT;
 	}
 	if (out_response == NULL) {

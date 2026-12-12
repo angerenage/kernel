@@ -76,6 +76,7 @@ bool ata_buffer_allocate(const struct ata_transport* transport, uint32_t size, s
 	if (process_self_info(&self) != SYSCALL_STATUS_OK) return false;
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	out_buffer->address_space_cap = self.address_space_cap;
 	if (out_buffer->address_space_cap == CAP_ID_INVALID ||
 			address_space_map(out_buffer->address_space_cap,

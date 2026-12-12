@@ -51,6 +51,7 @@ syscall_status_t process_self_info(struct self_info* out_info) {
 			.self_cap = base + 1u,
 			.address_space_cap = base + 2u,
 			.main_thread_cap = base + 3u,
+			.domain_cap = base + 4u,
 		};
 	}
 	return process_info_succeeds ? SYSCALL_STATUS_OK : SYSCALL_STATUS_FAILED;
@@ -117,11 +118,12 @@ static bool failed_queries_release_every_self_grant(void) {
 	reset_mocks();
 	process_info_succeeds = false;
 	if (runtime_heap_init(&info)) return false;
-	if (!cap_was_dropped(101u) || !cap_was_dropped(102u) || !cap_was_dropped(103u)) return false;
+	if (!cap_was_dropped(101u) || !cap_was_dropped(102u) || !cap_was_dropped(103u) || !cap_was_dropped(104u))
+		return false;
 	reset_mocks();
 	address_info_succeeds = false;
 	if (runtime_heap_init(&info)) return false;
-	return cap_was_dropped(111u) && cap_was_dropped(112u) && cap_was_dropped(113u);
+	return cap_was_dropped(111u) && cap_was_dropped(112u) && cap_was_dropped(113u) && cap_was_dropped(114u);
 }
 
 static bool failed_initialization_can_retry(void) {
@@ -133,11 +135,13 @@ static bool failed_initialization_can_retry(void) {
 			runtime_heap_granule != 0u || runtime_heap_address_space_cap != CAP_ID_INVALID ||
 			runtime_heap_memory_allocator_cap != CAP_ID_INVALID)
 		return false;
-	if (!cap_was_dropped(121u) || !cap_was_dropped(122u) || !cap_was_dropped(123u)) return false;
+	if (!cap_was_dropped(121u) || !cap_was_dropped(122u) || !cap_was_dropped(123u) || !cap_was_dropped(124u))
+		return false;
 	reset_mocks();
 	allocation_succeeds = true;
 	if (!runtime_heap_init(&info) || !runtime_heap_is_configured()) return false;
-	if (!cap_was_dropped(131u) || cap_was_dropped(132u) || !cap_was_dropped(133u) || !cap_was_dropped(500u))
+	if (!cap_was_dropped(131u) || cap_was_dropped(132u) || !cap_was_dropped(133u) || !cap_was_dropped(134u) ||
+			!cap_was_dropped(500u))
 		return false;
 	if (runtime_heap_address_space_cap != 132u || runtime_heap_memory_allocator_cap != 900u ||
 			runtime_heap_growth_mapping_count() != 1u || allocation_size != HEAP_DEFAULT_GROW_SIZE)

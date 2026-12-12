@@ -109,6 +109,7 @@ bool pci_control_initialize(struct pci_control* control, struct pci_config* conf
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	return control->pid != PROCESS_PID_INVALID &&
 	       channel_create(&control->endpoint, &control->activity_cap) == SYSCALL_STATUS_OK;
 }

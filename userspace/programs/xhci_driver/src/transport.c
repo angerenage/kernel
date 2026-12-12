@@ -146,6 +146,7 @@ bool xhci_transport_init(struct xhci_transport* t, struct xhci_controller* c, ca
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (channel_create(&t->channel, &t->activity) != SYSCALL_STATUS_OK) return false;
 	return reconcile(t);
 }

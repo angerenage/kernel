@@ -4,36 +4,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <base/process_domain.h>
 #include <core/process.h>
 
 struct id_table;
 struct process;
 struct process_domain;
-
-typedef uint64_t process_domain_id_t;
-#define PROCESS_DOMAIN_ID_INVALID ((process_domain_id_t)0u)
-
-enum process_domain_state {
-	PROCESS_DOMAIN_ACTIVE = 0,
-	PROCESS_DOMAIN_TERMINATING,
-	PROCESS_DOMAIN_TERMINATED,
-};
-
-struct process_domain_info {
-	process_domain_id_t id;
-	process_domain_id_t parent_id;
-	enum process_domain_state state;
-	size_t process_count;
-	size_t child_count;
-	/* Includes NEW and EXITING processes in the entire subtree, but not zombies. */
-	size_t live_process_count;
-};
-
-struct process_domain_process_info {
-	process_id_t pid;
-	uint64_t trace_id;
-	process_domain_id_t domain_id;
-};
 
 /* The root is permanent. It is available before the first process is created. */
 struct process_domain* process_domain_root(void);

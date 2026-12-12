@@ -152,6 +152,7 @@ static bool map_configuration(struct pci_host* host) {
 	if (process_self_info(&self) != SYSCALL_STATUS_OK) return false;
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (self.address_space_cap == CAP_ID_INVALID) return false;
 	host->address_space_cap = self.address_space_cap;
 	return pci_ecam_initialize(&host->ecam,

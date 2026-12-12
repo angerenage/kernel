@@ -725,6 +725,7 @@ bool text_input_initialize(struct text_input* input, const char* layout_path) {
 	if (status == SYSCALL_STATUS_OK && !text_input_server_start(input)) status = SYSCALL_STATUS_FAILED;
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (status != SYSCALL_STATUS_OK) {
 		text_layout_destroy(&input->layout);

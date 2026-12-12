@@ -57,6 +57,7 @@ bool runtime_heap_init(const struct process_startup_info* startup) {
 		        (startup->heap_size & (address_space.minimum_mapping_size - 1u)) == 0u;
 	grants_released = runtime_heap_cap_drop(&self.self_cap);
 	grants_released = runtime_heap_cap_drop(&self.main_thread_cap) && grants_released;
+	grants_released = runtime_heap_cap_drop(&self.domain_cap) && grants_released;
 	if (!valid || !grants_released) {
 		(void)runtime_heap_cap_drop(&self.address_space_cap);
 		return false;

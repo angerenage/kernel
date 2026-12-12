@@ -19,14 +19,17 @@ Test(elf_loader_format, rejects_invalid_top_level_arguments) {
 	elf_test_init_environment();
 	make_minimal_exec(&image);
 	module = elf_test_module(&image);
-	cr_assert_eq(kernel_elf_load_process(NULL, "bad", &loaded), KERNEL_ELF_LOAD_INVALID_ARGUMENTS);
+	cr_assert_eq(
+			kernel_elf_load_process(NULL, "bad", process_domain_root(), &loaded), KERNEL_ELF_LOAD_INVALID_ARGUMENTS);
 	cr_assert_null(loaded.process);
 	cr_assert_eq(loaded.entry, 0u);
 	module.address = NULL;
-	cr_assert_eq(kernel_elf_load_process(&module, "bad", &loaded), KERNEL_ELF_LOAD_INVALID_ARGUMENTS);
+	cr_assert_eq(
+			kernel_elf_load_process(&module, "bad", process_domain_root(), &loaded), KERNEL_ELF_LOAD_INVALID_ARGUMENTS);
 	cr_assert_null(loaded.process);
 	module = elf_test_module(&image);
-	cr_assert_eq(kernel_elf_load_process(&module, "bad", NULL), KERNEL_ELF_LOAD_INVALID_ARGUMENTS);
+	cr_assert_eq(
+			kernel_elf_load_process(&module, "bad", process_domain_root(), NULL), KERNEL_ELF_LOAD_INVALID_ARGUMENTS);
 }
 
 Test(elf_loader_format, rejects_truncated_or_incompatible_headers) {
@@ -38,19 +41,19 @@ Test(elf_loader_format, rejects_truncated_or_incompatible_headers) {
 	make_minimal_exec(&image);
 	module = elf_test_module(&image);
 	module.size = sizeof(struct elf_test_ehdr) - 1u;
-	cr_assert_eq(kernel_elf_load_process(&module, "bad", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(kernel_elf_load_process(&module, "bad", process_domain_root(), &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
 	make_minimal_exec(&image);
 	module = elf_test_module(&image);
 	elf_test_header(&image)->ident[0] ^= 0xffu;
-	cr_assert_eq(kernel_elf_load_process(&module, "bad", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(kernel_elf_load_process(&module, "bad", process_domain_root(), &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
 	make_minimal_exec(&image);
 	module = elf_test_module(&image);
 	elf_test_header(&image)->ident[4] = 1u;
-	cr_assert_eq(kernel_elf_load_process(&module, "bad", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(kernel_elf_load_process(&module, "bad", process_domain_root(), &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
 	make_minimal_exec(&image);
 	module = elf_test_module(&image);
 	elf_test_header(&image)->machine ^= 1u;
-	cr_assert_eq(kernel_elf_load_process(&module, "bad", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(kernel_elf_load_process(&module, "bad", process_domain_root(), &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
 }
 
 Test(elf_loader_format, rejects_program_header_table_outside_the_module) {
@@ -61,7 +64,8 @@ Test(elf_loader_format, rejects_program_header_table_outside_the_module) {
 	make_minimal_exec(&image);
 	module = elf_test_module(&image);
 	module.size = sizeof(struct elf_test_ehdr) + sizeof(struct elf_test_phdr) - 1u;
-	cr_assert_eq(kernel_elf_load_process(&module, "bad-phdr-table", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(kernel_elf_load_process(&module, "bad-phdr-table", process_domain_root(), &loaded),
+			KERNEL_ELF_LOAD_BAD_FORMAT);
 	cr_assert_null(loaded.process);
 }
 
@@ -83,7 +87,7 @@ Test(elf_loader_format, rejects_filesz_larger_than_memsz_even_when_memsz_is_zero
 	image.bytes[exec_offset] = 0x90u;
 	image.bytes[bad_offset] = 0x5au;
 	module = elf_test_module(&image);
-	result = kernel_elf_load_process(&module, "filesz-gt-memsz", &loaded);
+	result = kernel_elf_load_process(&module, "filesz-gt-memsz", process_domain_root(), &loaded);
 	if (result == KERNEL_ELF_LOAD_OK) elf_test_destroy_loaded(&loaded);
 	cr_assert_eq(result,
 			KERNEL_ELF_LOAD_BAD_FORMAT,
@@ -106,7 +110,8 @@ Test(elf_loader_format, rejects_segment_file_ranges_outside_the_module) {
 			TEST_MAPPING_GRANULE + 1u,
 			ELF_TEST_PF_R | ELF_TEST_PF_X);
 	module = elf_test_module(&image);
-	cr_assert_eq(kernel_elf_load_process(&module, "bad-file-range", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(kernel_elf_load_process(&module, "bad-file-range", process_domain_root(), &loaded),
+			KERNEL_ELF_LOAD_BAD_FORMAT);
 	cr_assert_null(loaded.process);
 }
 
@@ -119,7 +124,8 @@ Test(elf_loader_format, rejects_overflowing_virtual_segment_ranges) {
 	elf_test_header(&image)->entry = UINT64_MAX - 15u;
 	elf_test_set_load(&image, 0u, TEST_MAPPING_GRANULE, UINT64_MAX - 15u, 8u, 32u, ELF_TEST_PF_R | ELF_TEST_PF_X);
 	module = elf_test_module(&image);
-	cr_assert_eq(kernel_elf_load_process(&module, "overflow", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(
+			kernel_elf_load_process(&module, "overflow", process_domain_root(), &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
 	cr_assert_null(loaded.process);
 }
 
@@ -134,7 +140,8 @@ Test(elf_loader_format, rejects_entry_points_without_executable_mapping) {
 	elf_test_set_load(&image, 0u, TEST_MAPPING_GRANULE, vaddr, 16u, 16u, ELF_TEST_PF_R | ELF_TEST_PF_W);
 	memset(image.bytes + TEST_MAPPING_GRANULE, 0x24, 16u);
 	module = elf_test_module(&image);
-	cr_assert_eq(kernel_elf_load_process(&module, "nonexec-entry", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(kernel_elf_load_process(&module, "nonexec-entry", process_domain_root(), &loaded),
+			KERNEL_ELF_LOAD_BAD_FORMAT);
 	cr_assert_null(loaded.process);
 }
 
@@ -150,7 +157,7 @@ Test(elf_loader_format, handles_misaligned_module_storage_without_undefined_acce
 	module = (struct boot_module){
 		.path = "/boot/misaligned.elf", .name = "misaligned.elf", .address = storage + 1u, .size = aligned.size
 	};
-	result = kernel_elf_load_process(&module, "misaligned", &loaded);
+	result = kernel_elf_load_process(&module, "misaligned", process_domain_root(), &loaded);
 	cr_assert(result == KERNEL_ELF_LOAD_OK || result == KERNEL_ELF_LOAD_BAD_FORMAT ||
 					  result == KERNEL_ELF_LOAD_UNSUPPORTED,
 			"misaligned byte storage must be handled as input, not through undefined typed loads");

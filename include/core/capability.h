@@ -171,6 +171,10 @@ size_t cap_object_active_call_count(struct cap_object* object);
 /* Create a fresh capability grant and return its stable ID. */
 cap_id_t cap_create(cap_object_id_t cap_object_id, process_id_t target, cap_rights_t rights, struct capability* parent);
 
+/* Publish only on this retained routing object, never on a recycled object ID. */
+cap_id_t cap_create_for_object(
+		struct cap_object* object, process_id_t target, cap_rights_t rights, struct capability* parent);
+
 /* Publish an owned userspace object, optionally below an authorized CAP_DERIVE grant. */
 cap_id_t cap_publish_create(process_id_t caller, struct capability* base, cap_object_id_t object_id,
 		struct channel* endpoint, uint64_t provider_object_id, process_id_t target, cap_rights_t rights);

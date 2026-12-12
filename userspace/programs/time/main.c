@@ -152,6 +152,7 @@ int main(int argc, char** argv, size_t capc, const cap_id_t* capv) {
 	self.self_cap = CAP_ID_INVALID;
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 
 	if (process_spawn_detached_thread(service.self, (uintptr_t)tick_thread, &service, sizeof(service), NULL, 0u) !=
 			SYSCALL_STATUS_OK)

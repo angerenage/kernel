@@ -637,6 +637,7 @@ enum device_driver_result i8042_driver_run(cap_id_t device_cap) {
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (device_get_info(device_cap, &info) == SYSCALL_STATUS_OK && info.resource_count < 3u) {
 		report_error("i8042: required controller resources are absent\n");
 		result = DEVICE_DRIVER_UNSUPPORTED;

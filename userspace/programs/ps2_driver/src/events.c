@@ -258,6 +258,7 @@ bool ps2_events_initialize(enum ps2_device_kind kind, uint8_t mouse_id, cap_id_t
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (service_size <= 0 || (size_t)service_size >= sizeof(service)) return false;
 	bool created = kind == PS2_DEVICE_KEYBOARD ? create_keyboard_provider(service, driver_activity_cap)
 	                                           : create_mouse_provider(service, mouse_id, driver_activity_cap);

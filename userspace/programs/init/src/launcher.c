@@ -123,6 +123,7 @@ cleanup:
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	return status;
 }
 
@@ -224,7 +225,10 @@ static bool bootstrap_launch_internal(const struct init_state* init, const char*
 		(void)drop_owned_capability(&loader_cap, "kernel loader");
 		return false;
 	}
-	status = loader_load(loader_cap, module.cap, &loaded);
+	cap_id_t domain_cap = CAP_ID_INVALID;
+	status = kernel_resource_acquire(init->kernel_resources_cap, KERNEL_RESOURCE_TYPE_PROCESS_DOMAIN, &domain_cap);
+	if (status == SYSCALL_STATUS_OK) status = loader_load(loader_cap, module.cap, domain_cap, &loaded);
+	if (domain_cap != CAP_ID_INVALID) (void)cap_drop(domain_cap);
 	if (status != SYSCALL_STATUS_OK) {
 		printf("init: %s load failed: %u\n", module_name, (unsigned)status);
 	}
@@ -347,6 +351,10 @@ bool bootstrap_launch_registry(struct init_state* init, cap_id_t* out_process_ca
 	if (init == NULL || out_process_cap == NULL || *out_process_cap != CAP_ID_INVALID) return false;
 	status = process_self_info(&self);
 	if (status != SYSCALL_STATUS_OK || self.pid == PROCESS_PID_INVALID) return false;
+	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
+	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
+	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (snprintf(init_pid_argument, sizeof(init_pid_argument), "%llu", (unsigned long long)self.pid) <= 0) return false;
 	status = signal_create(&ready_cap);
 	if (status != SYSCALL_STATUS_OK) return false;
@@ -523,6 +531,7 @@ static bool installed_launch_internal(const struct init_state* init, const char*
 		if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 		if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 		if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+		if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 		if (status != SYSCALL_STATUS_OK || init_pid == PROCESS_PID_INVALID) goto cleanup;
 		status = install_input_stream(init_pid, input_source, true, &input_cap);
 		if (status != SYSCALL_STATUS_OK) {

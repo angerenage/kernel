@@ -122,6 +122,7 @@ static bool mapping_initialize(
 		goto fail;
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (self.address_space_cap == CAP_ID_INVALID) goto fail;
 	out_mapping->address_space_cap = self.address_space_cap;
 	if (address_space_map(out_mapping->address_space_cap,

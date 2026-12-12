@@ -4,6 +4,7 @@
 
 #include <base/cap.h>
 #include <base/process.h>
+#include <base/process_domain.h>
 #include <boot/info.h>
 #include <core/capability.h>
 #include <core/cpu.h>
@@ -18,6 +19,7 @@
 
 #include "../../kernel/src/capability/address_space.h"
 #include "../../kernel/src/capability/process.h"
+#include "../../kernel/src/capability/process_domain.h"
 #include "../../kernel/src/capability/thread.h"
 #include "../../kernel/src/syscall/process.h"
 #include "test_support.h"
@@ -26,6 +28,7 @@ enum grant_slot {
 	GRANT_SELF = 0,
 	GRANT_ADDRESS_SPACE,
 	GRANT_MAIN_THREAD,
+	GRANT_DOMAIN,
 	GRANT_PROCESS,
 	GRANT_SLOT_COUNT,
 };
@@ -112,6 +115,11 @@ cap_id_t kernel_thread_grant_full(struct uthread* target, process_id_t recipient
 			CAP_CALL | CAP_READ | CAP_WAIT | CAP_MANAGE | CAP_DESTROY | CAP_DELEGATE);
 	if (cap != CAP_ID_INVALID) uthread_set_cap_object_id(target, grant_objects[GRANT_MAIN_THREAD]);
 	return cap;
+}
+
+cap_id_t kernel_process_domain_self_grant(struct process* process) {
+	if (process == NULL) return CAP_ID_INVALID;
+	return ensure_test_grant(GRANT_DOMAIN, 0xf104u, process_pid(process), PROCESS_DOMAIN_SELF_RIGHTS);
 }
 
 static struct process* make_current_process(const char* name) {
@@ -287,6 +295,22 @@ Test(syscall_validation, failed_thread_grant_rolls_back_all_new_preceding_grants
 	grant_fail_slot = GRANT_SLOT_COUNT;
 	cr_assert(address_space_unmap(process_address_space(process), output_mapping));
 	mapping_release(output_mapping);
+	destroy_current_process(process);
+}
+
+Test(syscall_validation, failed_domain_grant_rolls_back_all_preceding_grants) {
+	struct process* process = make_current_process("syscall/self-domain-grant-failure");
+	struct mapping* mapping = NULL;
+	uintptr_t output = allocate_self_info_output(process, &mapping);
+	size_t caps_before = capability_count();
+	size_t objects_before = capability_object_count();
+	grant_fail_slot = GRANT_DOMAIN;
+	cr_assert_eq(syscall_self(output, 0u, 0u, 0u, 0u, 0u).status, SYSCALL_STATUS_FAILED);
+	cr_assert_eq(capability_count(), caps_before);
+	cr_assert_eq(capability_object_count(), objects_before);
+	grant_fail_slot = GRANT_SLOT_COUNT;
+	cr_assert(address_space_unmap(process_address_space(process), mapping));
+	mapping_release(mapping);
 	destroy_current_process(process);
 }
 

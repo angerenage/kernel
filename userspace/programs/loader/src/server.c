@@ -35,6 +35,7 @@ TRACE_LABEL(trace_handle_cancel, "loader/server/cancel");
 static channel_id_t loader_endpoint = CHANNEL_ID_INVALID;
 static cap_id_t loader_activity = CAP_ID_INVALID;
 static cap_id_t loader_self_cap = CAP_ID_INVALID;
+static cap_id_t loader_domain_cap = CAP_ID_INVALID;
 static struct loader_loaded_program* loaded_programs;
 static uint8_t request_buffer[CAP_MAX_REQUEST_SIZE];
 
@@ -91,7 +92,8 @@ static bool handle_load(const struct cap_request* call, const void* data) {
 	status = loader_validate_capability_grant(loader_self_cap, request.file_cap, LOADER_V1_FILE_CAP_RIGHTS);
 	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);
 
-	status = loader_prepare_program(request.file_cap, (const char*)data + sizeof(request), request.name_size, &program);
+	status = loader_prepare_program(
+			loader_domain_cap, request.file_cap, (const char*)data + sizeof(request), request.name_size, &program);
 	if (status != SYSCALL_STATUS_OK) return reply_request(call->call_id, NULL, 0u, status);
 
 	object_id = loaded_object_id(program);
@@ -270,6 +272,8 @@ static bool advertise_loader(void) {
 	if (result.status == REGISTRY_STATUS_OK && result.transport_status == SYSCALL_STATUS_OK) {
 		loader_self_cap = self.self_cap;
 		self.self_cap = CAP_ID_INVALID;
+		loader_domain_cap = self.domain_cap;
+		self.domain_cap = CAP_ID_INVALID;
 	}
 	else {
 		(void)cap_drop(service_cap);
@@ -279,6 +283,7 @@ cleanup:
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (loader_self_cap != CAP_ID_INVALID) return true;
 	return false;
 }

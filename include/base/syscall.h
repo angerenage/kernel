@@ -18,7 +18,6 @@ enum {
 	/* Process and thread lifecycle */
 	SYSCALL_EXIT_PROCESS,
 	SYSCALL_EXIT_THREAD,
-	SYSCALL_CREATE_PROCESS,
 
 	/* Channels */
 	SYSCALL_CHANNEL_CREATE,

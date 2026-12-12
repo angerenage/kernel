@@ -7,8 +7,9 @@
 #include <base/process.h>
 #include <base/syscall.h>
 
-/* Create a process and return caller-owned capabilities for it and its address space. */
-syscall_status_t process_create(const char* name, size_t name_length, struct process_create_response* out_response);
+/* Create a process in a domain with CAP_EXEC and return its initial control capabilities. */
+syscall_status_t process_create(
+		cap_id_t domain_cap, const char* name, size_t name_length, struct process_create_response* out_response);
 
 /* Read the calling process's identity, address-space cap and main thread cap. */
 syscall_status_t process_self_info(struct self_info* out_info);

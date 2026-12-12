@@ -17,7 +17,8 @@ Test(elf_loader_rollback, invalid_entry_after_segment_load_reclaims_everything) 
 	module = elf_test_module(&image);
 	process_before = process_count();
 	free_before = pmm_free_size();
-	cr_assert_eq(kernel_elf_load_process(&module, "invalid-entry", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(kernel_elf_load_process(&module, "invalid-entry", process_domain_root(), &loaded),
+			KERNEL_ELF_LOAD_BAD_FORMAT);
 	cr_assert_null(loaded.process);
 	cr_assert_eq(process_count(), process_before);
 	cr_assert_eq(mock_paging_mapping_count(), 0u);
@@ -36,7 +37,8 @@ Test(elf_loader_rollback, missing_load_segments_do_not_leave_an_empty_process) {
 	module = elf_test_module(&image);
 	process_before = process_count();
 	free_before = pmm_free_size();
-	cr_assert_eq(kernel_elf_load_process(&module, "no-load", &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
+	cr_assert_eq(
+			kernel_elf_load_process(&module, "no-load", process_domain_root(), &loaded), KERNEL_ELF_LOAD_BAD_FORMAT);
 	cr_assert_null(loaded.process);
 	cr_assert_eq(process_count(), process_before);
 	cr_assert_eq(mock_paging_mapping_count(), 0u);

@@ -72,6 +72,8 @@ struct self_info {
 	cap_id_t address_space_cap;
 	/* Capability for the calling process' main thread. */
 	cap_id_t main_thread_cap;
+	/* Restricted capability for the immutable process domain. */
+	cap_id_t domain_cap;
 };
 
 /* Capabilities returned to the creator of a new process. */

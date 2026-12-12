@@ -22,6 +22,7 @@
 #include <core/kthread.h>
 #include <core/pmm.h>
 #include <core/process.h>
+#include <core/process_domain.h>
 #include <core/sched.h>
 #include <core/time.h>
 #include <core/uthread.h>
@@ -97,7 +98,7 @@ static bool kernel_launch_init_process(void) {
 		return false;
 	}
 
-	load_result = kernel_elf_load_process(module, "init", &loaded);
+	load_result = kernel_elf_load_process(module, "init", process_domain_root(), &loaded);
 	if (load_result != KERNEL_ELF_LOAD_OK) {
 		printf("kernel: init ELF load failed: %s\n", kernel_elf_load_result_string(load_result));
 		return false;

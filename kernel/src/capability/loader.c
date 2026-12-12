@@ -12,6 +12,7 @@
 #include "address_space.h"
 #include "boot_module.h"
 #include "process.h"
+#include "process_domain.h"
 
 static cap_object_id_t loader_object_id = CAP_OBJECT_ID_INVALID;
 
@@ -45,7 +46,11 @@ static syscall_result_t loader_handler(const struct cap_request* req) {
 	result = kernel_capability_boot_module_get(request.module_cap, req->caller, CAP_READ, &module);
 	if (result.status != SYSCALL_STATUS_OK) return result;
 
-	load_result = kernel_elf_load_process(module, module_process_name(module), &loaded);
+	struct process_domain* domain = NULL;
+	result = kernel_process_domain_acquire(request.domain_cap, req->caller, CAP_EXEC, &domain);
+	if (result.status != SYSCALL_STATUS_OK) return result;
+	load_result = kernel_elf_load_process(module, module_process_name(module), domain, &loaded);
+	process_domain_release(domain);
 	if (load_result != KERNEL_ELF_LOAD_OK) {
 		return syscall_result_error(SYSCALL_STATUS_FAILED, (uintptr_t)load_result);
 	}

@@ -30,8 +30,8 @@ struct loader_loaded_program {
 };
 
 /* Build a complete, non-running process from a static ELF64 file. */
-syscall_status_t loader_prepare_program(
-		cap_id_t file_cap, const char* name, size_t name_size, struct loader_loaded_program** out_program);
+syscall_status_t loader_prepare_program(cap_id_t domain_cap, cap_id_t file_cap, const char* name, size_t name_size,
+		struct loader_loaded_program** out_program);
 
 /* Start a prepared process with the positional arguments from LOADER_V1_OP_RUN. */
 syscall_status_t loader_start_program(struct loader_loaded_program* program, uint32_t argc, const void* argv_data,

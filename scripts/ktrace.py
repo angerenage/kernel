@@ -62,7 +62,6 @@ SYSCALL_NAMES = (
     "self",
     "exit_process",
     "exit_thread",
-    "create_process",
     "channel_create",
     "channel_destroy",
     "channel_event_recv",

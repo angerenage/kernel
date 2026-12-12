@@ -18,6 +18,7 @@
 #include <core/mm.h>
 #include <core/pmm.h>
 #include <core/process.h>
+#include <core/process_domain.h>
 #include <kernel/elf_loader.h>
 
 #include <criterion/criterion.h>

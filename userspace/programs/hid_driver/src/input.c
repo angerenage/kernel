@@ -617,6 +617,7 @@ static void drop_self_info(struct self_info* self) {
 	if (self->self_cap != CAP_ID_INVALID) (void)cap_drop(self->self_cap);
 	if (self->address_space_cap != CAP_ID_INVALID) (void)cap_drop(self->address_space_cap);
 	if (self->main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self->main_thread_cap);
+	if (self->domain_cap != CAP_ID_INVALID) (void)cap_drop(self->domain_cap);
 }
 
 static void cleanup_unstarted(struct hid_input_server* server) {

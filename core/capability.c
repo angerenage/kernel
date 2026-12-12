@@ -797,32 +797,34 @@ out:
 	return result;
 }
 
-cap_id_t cap_create(
-		cap_object_id_t cap_object_id, process_id_t target, cap_rights_t rights, struct capability* parent) {
+cap_id_t cap_create_for_object(
+		struct cap_object* object, process_id_t target, cap_rights_t rights, struct capability* parent) {
 	struct irq_state topology_state;
 	struct capability* capability;
-	struct cap_object* object;
 	struct process* target_process = NULL;
-	cap_id_t result_id;
+	cap_id_t result_id = CAP_ID_INVALID;
 
-	if (cap_object_id == CAP_OBJECT_ID_INVALID || target == PROCESS_PID_INVALID) return CAP_ID_INVALID;
-	object = cap_object_acquire(cap_object_id);
-	if (object == NULL) return CAP_ID_INVALID;
-
-	capability = capability_create_locked(cap_object_id, target, rights, parent);
-	if (capability == NULL) {
-		cap_object_release(object);
-		return CAP_ID_INVALID;
-	}
+	if (object == NULL || target == PROCESS_PID_INVALID) return CAP_ID_INVALID;
+	capability = capability_create_locked(object->cap_object_id, target, rights, parent);
+	if (capability == NULL) return CAP_ID_INVALID;
 
 	topology_state = spinlock_lock_irqsave(&capability_topology_lock);
-	result_id = capability_publish_locked(capability, parent, &target_process);
+	if (cap_object_is_published_locked(object))
+		result_id = capability_publish_locked(capability, parent, &target_process);
 	spinlock_unlock_irqrestore(&capability_topology_lock, topology_state);
 	process_release(target_process);
 
 	if (result_id == CAP_ID_INVALID) cap_release(capability);
-	cap_object_release(object);
 	return result_id;
+}
+
+cap_id_t cap_create(
+		cap_object_id_t cap_object_id, process_id_t target, cap_rights_t rights, struct capability* parent) {
+	struct cap_object* object = cap_object_acquire(cap_object_id);
+	if (object == NULL) return CAP_ID_INVALID;
+	cap_id_t result = cap_create_for_object(object, target, rights, parent);
+	cap_object_release(object);
+	return result;
 }
 
 cap_id_t cap_publish_create(process_id_t caller, struct capability* base, cap_object_id_t object_id,

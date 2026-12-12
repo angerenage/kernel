@@ -28,5 +28,5 @@ struct kernel_elf_process {
 };
 
 /* Load an ELF boot module and zero-initialized heap into a fresh, not-yet-started process. */
-enum kernel_elf_load_result kernel_elf_load_process(
-		const struct boot_module* module, const char* name, struct kernel_elf_process* out_process);
+enum kernel_elf_load_result kernel_elf_load_process(const struct boot_module* module, const char* name,
+		struct process_domain* domain, struct kernel_elf_process* out_process);

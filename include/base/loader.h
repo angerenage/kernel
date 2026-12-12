@@ -8,6 +8,7 @@
 /* Request to load an ELF image represented by a boot-module capability. */
 struct loader_load_request {
 	cap_id_t module_cap;
+	cap_id_t domain_cap;
 };
 
 /* Process control and runtime bootstrap data produced by the loader. */

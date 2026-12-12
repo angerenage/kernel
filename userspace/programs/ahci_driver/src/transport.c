@@ -454,6 +454,7 @@ bool ahci_transport_run(cap_id_t device_cap, volatile struct ahci_host_registers
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (channel_create(&transport.endpoint, &transport.activity_cap) != SYSCALL_STATUS_OK) goto done;
 	for (uint32_t index = 0u; index < port_limit; index++) {
 		size_t offset = AHCI_PORT_REGISTERS_OFFSET + (size_t)index * AHCI_PORT_REGISTERS_SIZE;

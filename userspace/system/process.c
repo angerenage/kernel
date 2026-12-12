@@ -10,46 +10,6 @@
 
 #include "syscall.h"
 
-syscall_status_t process_create(const char* name, size_t name_length, struct process_create_response* out_response) {
-	syscall_result_t result;
-
-	if (out_response == NULL) {
-		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(out_response);
-		return SYSCALL_STATUS_BAD_ARGUMENT;
-	}
-	if (name == NULL) {
-		RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(name);
-		return SYSCALL_STATUS_BAD_ARGUMENT;
-	}
-
-	result = syscall(
-			SYSCALL_CREATE_PROCESS, (uintptr_t)name, (uintptr_t)name_length, (uintptr_t)out_response, 0u, 0u, 0u);
-
-#ifdef RUNTIME_DIAGNOSTICS
-	if (result.status == SYSCALL_STATUS_BAD_ARGUMENT) {
-		switch (result.value) {
-		case 0u:
-			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(name);
-			break;
-		case 1u:
-			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(name_length);
-			break;
-		case 2u:
-			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER(out_response);
-			break;
-		default:
-			RUNTIME_DIAGNOSTIC_INVALID_PARAMETER_INDEX(SYSCALL_CREATE_PROCESS, result.value);
-			break;
-		}
-	}
-	else {
-		RUNTIME_DIAGNOSTIC_SYSCALL_RESULT(SYSCALL_CREATE_PROCESS, result);
-	}
-#endif
-
-	return result.status;
-}
-
 syscall_status_t process_self_info(struct self_info* out_info) {
 	syscall_result_t result;
 

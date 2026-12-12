@@ -809,6 +809,10 @@ static bool advertise(struct fat32_server* server, cap_id_t device_cap) {
 			self.pid == PROCESS_PID_INVALID)
 		return false;
 	server->pid = self.pid;
+	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
+	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
+	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (channel_create(&server->endpoint, &server->activity_cap) != SYSCALL_STATUS_OK) return false;
 	cap_rights_t client_rights = CAP_CALL | CAP_READ | CAP_DELEGATE;
 	if ((server->volume->device.flags & BLOCK_DEVICE_WRITABLE) != 0u) client_rights |= CAP_WRITE;

@@ -632,6 +632,7 @@ bool device_server_init(struct device_server* server) {
 	self.self_cap = CAP_ID_INVALID;
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	status = channel_create(&server->endpoint, &server->activity);
 	if (status != SYSCALL_STATUS_OK) goto fail;
 	if (!dm_supervisor_init(server, server->supervisor.self_cap)) goto fail;

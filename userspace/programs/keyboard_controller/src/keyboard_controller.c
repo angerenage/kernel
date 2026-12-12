@@ -979,6 +979,7 @@ bool keyboard_controller_initialize(struct keyboard_controller* controller) {
 	}
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (status != SYSCALL_STATUS_OK) return false;
 	printf("keyboard controller: advertised %s/%s@%u.%u/%s\n",

@@ -781,6 +781,7 @@ int tty_session_run(void) {
 	session.session_pid = self.pid;
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (signal_create(&session.input_space_cap) != SYSCALL_STATUS_OK ||
 			terminal_acquire_interrupt_signal(session.terminal_cap, &session.interrupt_signal_cap) !=
 					SYSCALL_STATUS_OK ||

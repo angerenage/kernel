@@ -21,6 +21,7 @@
 #include "dma.h"
 #include "interrupt.h"
 #include "loader.h"
+#include "process_domain.h"
 #include "serial.h"
 #if defined(PLATFORM_PC_X86_64) || defined(IO_PORT_TEST)
 #include "io_port.h"
@@ -73,6 +74,8 @@ static size_t kernel_resources_available(enum kernel_resource_type* ids, size_t 
 		count++;
 	}
 #endif
+	if (ids != NULL && count < capacity) ids[count] = KERNEL_RESOURCE_TYPE_PROCESS_DOMAIN;
+	count++;
 	return count;
 }
 
@@ -173,6 +176,9 @@ static syscall_result_t kernel_resource_acquire_handler(const struct cap_request
 		response.cap = kernel_capability_io_ports_grant(req->caller);
 		break;
 #endif
+	case KERNEL_RESOURCE_TYPE_PROCESS_DOMAIN:
+		response.cap = kernel_process_domain_root_grant(req->caller);
+		break;
 	default:
 		return syscall_result_error(SYSCALL_STATUS_BAD_ARGUMENT, 0u);
 	}

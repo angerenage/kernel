@@ -92,6 +92,7 @@ static bool map_bar(cap_id_t device_cap, uint64_t bar_size, uint64_t mapping_off
 		goto fail;
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (self.address_space_cap == CAP_ID_INVALID) goto fail;
 	m->address_space_cap = self.address_space_cap;
 	if (address_space_map(m->address_space_cap,

@@ -886,6 +886,7 @@ int supervisor_run(struct init_state* init, cap_id_t registry_process_cap) {
 	supervisor_pid = self.pid;
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	status = signal_create(&registry_activity);
 	if (status != SYSCALL_STATUS_OK) return 1;
 	status = channel_create(&supervisor_endpoint, &supervisor_activity);

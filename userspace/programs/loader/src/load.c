@@ -319,8 +319,8 @@ void loader_discard_program(struct loader_loaded_program* program) {
 	free(program);
 }
 
-syscall_status_t loader_prepare_program(
-		cap_id_t file_cap, const char* name, size_t name_size, struct loader_loaded_program** out_program) {
+syscall_status_t loader_prepare_program(cap_id_t domain_cap, cap_id_t file_cap, const char* name, size_t name_size,
+		struct loader_loaded_program** out_program) {
 	struct elf64_image image = {0};
 	struct loader_elf_load_plan plan = {0};
 	struct loader_elf_segment_layout* layouts = NULL;
@@ -348,7 +348,7 @@ syscall_status_t loader_prepare_program(
 	process_name[name_size] = '\0';
 	{
 		TRACE_SCOPE(trace, &trace_process_create);
-		status = process_create(process_name, name_size + 1u, &created);
+		status = process_create(domain_cap, process_name, name_size + 1u, &created);
 	}
 	if (status != SYSCALL_STATUS_OK) goto failed;
 	program->process_cap = created.process_cap;

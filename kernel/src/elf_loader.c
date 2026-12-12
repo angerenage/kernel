@@ -228,24 +228,23 @@ static enum kernel_elf_load_result kernel_elf_allocate_initial_heap(
 	return KERNEL_ELF_LOAD_OK;
 }
 
-enum kernel_elf_load_result kernel_elf_load_process(
-		const struct boot_module* module, const char* name, struct kernel_elf_process* out_process) {
+enum kernel_elf_load_result kernel_elf_load_process(const struct boot_module* module, const char* name,
+		struct process_domain* domain, struct kernel_elf_process* out_process) {
 	struct elf64_ehdr ehdr;
 	struct process* process = NULL;
-	struct process_domain* domain;
 	enum process_result create_result;
 	uintptr_t heap_base = 0u;
 	bool saw_load = false;
 
 	if (out_process != NULL) *out_process = (struct kernel_elf_process){0};
-	if (module == NULL || module->address == NULL || out_process == NULL) return KERNEL_ELF_LOAD_INVALID_ARGUMENTS;
+	if (module == NULL || module->address == NULL || domain == NULL || out_process == NULL)
+		return KERNEL_ELF_LOAD_INVALID_ARGUMENTS;
 	if (module->size < sizeof(struct elf64_ehdr)) return KERNEL_ELF_LOAD_BAD_FORMAT;
 
 	memcpy(&ehdr, module->address, sizeof(ehdr));
 	if (!kernel_elf_header_valid(&ehdr, module->size)) return KERNEL_ELF_LOAD_BAD_FORMAT;
 
-	domain = process_domain_of(process_current());
-	create_result = process_create(&process, name, domain != NULL ? domain : process_domain_root());
+	create_result = process_create(&process, name, domain);
 	if (create_result != PROCESS_OK)
 		return create_result == PROCESS_NO_MEMORY ? KERNEL_ELF_LOAD_NO_MEMORY : KERNEL_ELF_LOAD_MAP_FAILED;
 

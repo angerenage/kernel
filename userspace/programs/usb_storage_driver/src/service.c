@@ -553,6 +553,7 @@ bool usb_msc_block_service_run(cap_id_t device_cap, struct usb_msc_device* devic
 	service.address_space_cap = self.address_space_cap;
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	bool success = channel_create(&service.endpoint, &service.activity_cap) == SYSCALL_STATUS_OK &&
 	               cap_publish(service.endpoint,
 						   MSC_BLOCK_ROOT_OBJECT,

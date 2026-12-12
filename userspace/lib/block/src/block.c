@@ -145,6 +145,7 @@ syscall_status_t block_buffer_allocate(
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (status == SYSCALL_STATUS_OK && (mapping.mapping_cap == CAP_ID_INVALID || mapping.address == 0u))
 		status = SYSCALL_STATUS_FAILED;
 	if (status != SYSCALL_STATUS_OK) {

@@ -278,6 +278,7 @@ static enum device_driver_result run(cap_id_t device_cap) {
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.address_space_cap != CAP_ID_INVALID) (void)cap_drop(self.address_space_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (n <= 0 || (size_t)n >= sizeof(service)) goto done;
 	struct hid_input_server* server = NULL;
 	if (hid_input_server_create(service,

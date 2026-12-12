@@ -116,6 +116,7 @@ bool xhci_dma_initialize(cap_id_t device_cap, struct xhci_dma_context* out_conte
 	}
 	if (self.self_cap != CAP_ID_INVALID) (void)cap_drop(self.self_cap);
 	if (self.main_thread_cap != CAP_ID_INVALID) (void)cap_drop(self.main_thread_cap);
+	if (self.domain_cap != CAP_ID_INVALID) (void)cap_drop(self.domain_cap);
 	if (self.address_space_cap == CAP_ID_INVALID) goto fail;
 	out_context->process_space_cap = self.address_space_cap;
 	out_context->mapping_granule = device_space.minimum_mapping_size;
