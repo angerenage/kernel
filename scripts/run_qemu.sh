@@ -343,6 +343,7 @@ case "$TARGET_ARCH" in
 		qemu_args=(
 			-M q35
 			-smp 4
+			-m 2G
 			-serial stdio
 			-no-reboot
 			-no-shutdown
